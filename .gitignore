@@ -1,5 +1,7 @@
 # Directorios locales que no se suben
 legacy/
+# Copia local del backend Yggdra (repo aparte); no se versiona dentro de frig.
+yggdra_infra/
 .omo/
 graphify-out/
 .qwen/

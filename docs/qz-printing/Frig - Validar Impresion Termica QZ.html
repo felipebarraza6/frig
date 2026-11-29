@@ -1,0 +1,228 @@
+﻿<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Validar impresión térmica - Frig + QZ Tray</title>
+  <script src="https://cdn.jsdelivr.net/npm/qz-tray@2.2.5/qz-tray.js"></script>
+  <style>
+    :root { --bg:#f6f7f9; --card:#fff; --text:#1f2937; --muted:#6b7280; --ok:#0a7a4b; --err:#c62828; --warn:#b45309; --border:#dbe1ea; --primary:#111827; }
+    * { box-sizing:border-box; }
+    body { font-family: Arial, sans-serif; margin:0; background:var(--bg); color:var(--text); }
+    .wrap { max-width:920px; margin:24px auto; padding:0 16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; box-shadow:0 1px 2px rgba(0,0,0,.03); }
+    h1 { margin:0 0 8px; font-size:24px; } p { margin:0 0 12px; color:var(--muted); line-height:1.45; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; margin:16px 0; }
+    .field { display:flex; flex-direction:column; gap:6px; }
+    label { font-size:13px; font-weight:600; }
+    select,input,button { font:inherit; padding:10px 12px; border-radius:8px; border:1px solid var(--border); }
+    button { cursor:pointer; background:#fff; } button.primary { background:var(--primary); color:#fff; border-color:var(--primary); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+    .status { display:inline-flex; align-items:center; gap:8px; padding:8px 10px; border-radius:999px; background:#f3f4f6; font-size:13px; margin-bottom:12px; }
+    .dot { width:10px; height:10px; border-radius:50%; background:#9ca3af; }
+    .dot.ok { background:var(--ok); } .dot.err { background:var(--err); } .dot.warn { background:var(--warn); }
+    pre { background:#111827; color:#e5e7eb; padding:14px; border-radius:10px; white-space:pre-wrap; min-height:180px; margin:0; font-size:13px; }
+    .ok { color:#86efac; } .err { color:#fca5a5; } .info { color:#93c5fd; } .warn { color:#fcd34d; }
+    .note { font-size:13px; color:var(--muted); margin-top:12px; line-height:1.5; }
+    code { background:#f3f4f6; padding:2px 5px; border-radius:4px; color:#111827; }
+    .checks { display:grid; gap:8px; margin:12px 0; }
+    .check { padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:#fafafa; font-size:13px; }
+    .check b { display:block; margin-bottom:2px; }
+    .meta { font-size:12px; color:var(--muted); margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Validación de PC para impresión Frig + QZ Tray</h1>
+      <p>Prueba genérica para cualquier PC. Verifica que QZ Tray esté instalado/abierto, que detecte impresoras y que pueda enviar un ticket de prueba a la impresora seleccionada. <b>No cambia</b> la impresora predeterminada de Windows.</p>
+
+      <div class="status"><span id="dot" class="dot"></span><span id="statusText">Listo para validar</span></div>
+      <div class="meta" id="meta"></div>
+
+      <div class="checks">
+        <div class="check" id="check-script"><b>0. Librería QZ</b><span>Pendiente.</span></div>
+        <div class="check" id="check-qz"><b>1. QZ Tray</b><span>Pendiente: conectar con QZ Tray.</span></div>
+        <div class="check" id="check-printers"><b>2. Impresoras</b><span>Pendiente: cargar impresoras detectadas por QZ.</span></div>
+        <div class="check" id="check-print"><b>3. Impresión de prueba</b><span>Pendiente: enviar ticket de prueba.</span></div>
+      </div>
+
+      <div class="grid">
+        <div class="field">
+          <label for="printer">Impresora detectada por QZ</label>
+          <select id="printer"><option value="">-- Carga impresoras primero --</option></select>
+        </div>
+        <div class="field">
+          <label for="printerManual">Nombre exacto de impresora</label>
+          <input id="printerManual" placeholder="Ej: POS-80C, Epson TM-T20, etc.">
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="connect" class="primary">1) Conectar QZ</button>
+        <button id="load">2) Cargar impresoras</button>
+        <button id="print">3) Imprimir ticket de prueba</button>
+        <button id="clear">Limpiar log</button>
+      </div>
+
+      <pre id="log"></pre>
+      <div class="note">
+        <b>Qué valida:</b> instalación/ejecución de QZ Tray, comunicación navegador↔QZ, detección de impresoras y envío RAW ESC/POS a la impresora elegida.<br>
+        <b>Requisitos:</b> QZ Tray instalado y abierto, impresora térmica instalada en Windows, nombre exacto de impresora.<br>
+        <b>Si QZ pide permiso:</b> acéptalo para este equipo. <b>Si falla:</b> revisa que QZ esté abierto, que la impresora exista en Windows y que el nombre sea exacto.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const logEl = document.getElementById('log');
+    const dot = document.getElementById('dot');
+    const statusText = document.getElementById('statusText');
+    const printerSel = document.getElementById('printer');
+    const printerManual = document.getElementById('printerManual');
+    const meta = document.getElementById('meta');
+
+    function log(msg, cls='info') {
+      const line = document.createElement('div');
+      line.className = cls;
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+    function setStatus(text, state) { statusText.textContent = text; dot.className = 'dot' + (state ? ' ' + state : ''); }
+    function setCheck(id, ok, text) {
+      const el = document.getElementById(id);
+      el.querySelector('span').textContent = text;
+      el.style.borderColor = ok === true ? '#86efac' : ok === false ? '#fca5a5' : '#dbe1ea';
+      el.style.background = ok === true ? '#f0fdf4' : ok === false ? '#fef2f2' : '#fafafa';
+    }
+    function selectedPrinter() { return printerManual.value.trim() || printerSel.value.trim(); }
+    function normalize(text) { return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E\n]/g, ''); }
+    function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+    meta.textContent = `Origen: ${location.protocol}//${location.host || 'archivo local'} | Navegador: ${navigator.userAgent.split(' ').slice(-2).join(' ')}`;
+
+    if (typeof qz === 'undefined') {
+      setStatus('No se cargó QZ Tray', 'err');
+      setCheck('check-script', false, 'FALLA: no se cargó qz-tray.js. Revisa conexión a internet/CDN o usa una copia local del script.');
+      log('No se encontró el objeto qz. La librería qz-tray.js no cargó.', 'err');
+    } else {
+      setCheck('check-script', true, 'OK: librería qz-tray.js cargada.');
+      log('Librería QZ cargada.', 'ok');
+      qz.security.setCertificatePromise(function(resolve) { resolve(null); });
+      qz.security.setSignatureAlgorithm('SHA512');
+      qz.security.setSignaturePromise(function(toSign) { return function(resolve) { resolve(); }; });
+    }
+
+    async function ensureConnected() {
+      if (typeof qz === 'undefined') throw new Error('La librería QZ no está cargada.');
+      if (!qz.websocket.isActive()) {
+        setStatus('Conectando a QZ Tray...', 'warn');
+        log('Conectando a QZ Tray...', 'info');
+        await qz.websocket.connect({ retries: 2, delay: 1 });
+      }
+      let version = '';
+      try { version = await qz.api.getVersion(); } catch (_) {}
+      setStatus('QZ conectado' + (version ? ' v' + version : ''), 'ok');
+      setCheck('check-qz', true, 'OK: QZ Tray conectado' + (version ? ' (v' + version + ')' : '') + '.');
+      log('Conectado a QZ Tray' + (version ? ' v' + version : '') + '.', 'ok');
+    }
+
+    document.getElementById('connect').onclick = async () => {
+      try { await ensureConnected(); }
+      catch (e) {
+        setStatus('Error de conexión QZ', 'err');
+        setCheck('check-qz', false, 'FALLA: no se pudo conectar. Abre QZ Tray en la bandeja e intenta de nuevo.');
+        log('Error conectando: ' + e, 'err');
+      }
+    };
+
+    document.getElementById('load').onclick = async () => {
+      try {
+        await ensureConnected();
+        log('Buscando impresoras...', 'info');
+        const printers = await qz.printers.find();
+        const list = Array.isArray(printers) ? printers : [String(printers)].filter(Boolean);
+        printerSel.innerHTML = '<option value="">-- Selecciona impresora --</option>';
+        list.forEach(p => { const o=document.createElement('option'); o.value=p; o.textContent=p; printerSel.appendChild(o); });
+        if (list.length) {
+          setCheck('check-printers', true, 'OK: ' + list.length + ' impresora(s) detectada(s). Selecciona la térmica a validar.');
+          log('Impresoras encontradas: ' + list.join(' | '), 'ok');
+          const manual = printerManual.value.trim();
+          if (manual && list.includes(manual)) printerSel.value = manual;
+          else if (!manual && list.length === 1) { printerSel.value = list[0]; printerManual.value = list[0]; }
+        } else {
+          setCheck('check-printers', false, 'FALLA: QZ no detectó impresoras. Revisa driver/instalación en Windows.');
+          log('QZ conectado, pero no se detectaron impresoras.', 'err');
+        }
+      } catch (e) {
+        setStatus('Error listando impresoras', 'err');
+        setCheck('check-printers', false, 'FALLA: error al listar impresoras.');
+        log('Error: ' + e, 'err');
+      }
+    };
+
+    printerSel.addEventListener('change', () => { if (printerSel.value) printerManual.value = printerSel.value; });
+
+    function buildTestTicket(printer) {
+      const now = new Date().toLocaleString('es-CL');
+      const sep = '-'.repeat(32) + '\n';
+      const p = normalize(printer).slice(0, 32);
+      return '\x1B\x40' +
+        '\x1B\x61\x01' +
+        'VALIDACION FRIG / QZ TRAY\n' +
+        sep +
+        '\x1B\x61\x00' +
+        'Fecha: ' + now + '\n' +
+        'Impresora: ' + p + '\n' +
+        sep +
+        'Resultado esperado:\n' +
+        '- Ticket legible\n' +
+        '- Corte correcto al final\n' +
+        '- No cambia predeterminada Windows\n\n' +
+        '1x Prueba Frig           $1.000\n' +
+        sep +
+        '\x1B\x45\x01TOTAL              $1.000\x1B\x45\x00\n\n' +
+        '\x1B\x61\x01' +
+        'Si este ticket salio bien,\nla PC esta lista para Frig.\n' +
+        '\x1B\x61\x00' +
+        '\x1B\x64\x05\x1D\x56\x42\x10';
+    }
+
+    document.getElementById('print').onclick = async () => {
+      const printer = selectedPrinter();
+      if (!printer) {
+        setCheck('check-print', false, 'FALLA: selecciona o escribe el nombre exacto de la impresora.');
+        log('Selecciona o escribe una impresora.', 'err');
+        return;
+      }
+      try {
+        await ensureConnected();
+        const config = qz.configs.create(printer, { encoding: 'CP858' });
+        const data = buildTestTicket(printer);
+        log('Enviando ticket de prueba a "' + printer + '"...', 'info');
+        await qz.print(config, [{ type: 'raw', format: 'plain', data }]);
+        setStatus('Prueba enviada', 'ok');
+        setCheck('check-print', true, 'OK: ticket enviado a "' + printer + '". Verifica físicamente que imprimió y cortó bien.');
+        log('Ticket enviado correctamente. Verifica físicamente: impresión, legibilidad y corte.', 'ok');
+      } catch (e) {
+        setStatus('Error al imprimir', 'err');
+        setCheck('check-print', false, 'FALLA: no se pudo imprimir en "' + printer + '".');
+        log('Error imprimiendo en "' + printer + '": ' + e, 'err');
+        log('Revisa: QZ abierto, permiso aceptado, nombre exacto, driver/USB, impresora encendida.', 'err');
+      }
+    };
+
+    document.getElementById('clear').onclick = () => { logEl.textContent = ''; };
+
+    if (typeof qz !== 'undefined') {
+      ensureConnected().catch((e) => {
+        setStatus('QZ no conectado', 'warn');
+        setCheck('check-qz', false, 'Pendiente: QZ no detectado. Abre QZ Tray y pulsa "Conectar QZ".');
+        log('QZ no detectado automáticamente. Abre QZ Tray y pulsa "Conectar QZ".', 'warn');
+      });
+    }
+  </script>
+</body>
+</html>

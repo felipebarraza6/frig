@@ -1,0 +1,21 @@
+﻿Archivos copiados para trabajar en Frig (front + back)
+=====================================================
+
+- ISSUE-frig-impresion-termica-qz.md
+  Issue completa para implementar en repo Frig. Incluye alcance front/back, seguridad QZ, 2 formatos (detallada/compacta), criterios de aceptación y QA.
+
+- Frig - Validar Impresion Termica QZ.html
+  Validador genérico para cualquier PC. Abre en Chrome/Edge con QZ Tray abierto: conecta QZ, detecta impresoras, envía ticket de prueba ESC/POS. No cambia impresora predeterminada Windows.
+
+- DEMO-FRIG-QZ.md
+  Pasos rápidos de demo/instalación.
+
+- referencia-front/
+  Prototipo local de referencia (no productivo, revisar/adaptar antes de usar):
+  - qz-pos.ts: servicio QZ/ESC/POS, CP858, feed+corte validados.
+  - post-sale-modal.tsx: integración UI post-venta con impresión térmica y fallback.
+
+Notas
+- En esta PC cliente se validó: QZ Tray 2.3.0, impresora POS-80C, impresión ESC/POS OK.
+- En Frig productivo falta: config por estación persistida, 2 formatos detallado/compacto, firma/certificado QZ en backend/front, y fallback/reimpresión.
+- Backend fuente de verdad; frontend solo imprime por nombre de impresora vía QZ.

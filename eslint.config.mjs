@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Copia local del backend (repo aparte) y material de referencia QZ.
+    "yggdra_infra/**",
+    "docs/qz-printing/**",
   ]),
   {
     rules: {
