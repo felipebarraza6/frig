@@ -20,7 +20,8 @@ export type ThermalTemplate = "detailed" | "compact";
 export type ThermalPaperWidth = "80" | "58";
 
 /** Ancho en caracteres por defecto. Validado en POS-80C de 80 mm. */
-export const DEFAULT_TICKET_WIDTH = 32;
+/** Caracteres por línea en 80 mm con Font A (12x24) — ancho por defecto. */
+export const DEFAULT_TICKET_WIDTH = 48;
 
 export const DEFAULT_POS_PRINTER = "POS-80C";
 
@@ -29,6 +30,8 @@ const ESC = {
   init: "\x1B\x40",
   alignLeft: "\x1B\x61\x00",
   alignCenter: "\x1B\x61\x01",
+  /** Fija Font A (12x24): define el ancho en caracteres de forma determinista. */
+  fontA: "\x1D\x21\x00",
   boldOn: "\x1B\x45\x01",
   boldOff: "\x1B\x45\x00",
   feedBeforeCut: "\x1B\x64\x05",
@@ -178,8 +181,23 @@ function separator(width: number): string {
 
 export function resolveTicketWidth(options: ThermalPrintOptions = {}): number {
   if (options.width && options.width > 0) return Math.floor(options.width);
-  // 80 mm y 58 mm se validaron a 32 caracteres; el parámetro queda abierto.
-  return DEFAULT_TICKET_WIDTH;
+  // Font A (12x24) sobre el ancho imprimible del rollo:
+  // 80 mm ≈ 576 puntos → 48 caracteres; 58 mm ≈ 384 puntos → 32 caracteres.
+  return options.paperWidth === "58" ? 32 : 48;
+}
+
+/** Ítem sin columnas de dinero: qty x nombre, modificadores y notas. */
+function itemLinesPlain(item: ThermalTicketItem, width: number): string[] {
+  const qty = item.quantity || 1;
+  const lines: string[] = wrapText(`${qty}x ${item.name}`, width);
+  for (const modifier of item.modifiers ?? []) {
+    if (!hasText(modifier.name)) continue;
+    lines.push(...wrapText(`  + ${modifier.name.trim()}`, width));
+  }
+  if (hasText(item.notes)) {
+    lines.push(...wrapText(`  Nota: ${item.notes.trim()}`, width));
+  }
+  return lines;
 }
 
 function itemLines(item: ThermalTicketItem, width: number): string[] {
@@ -204,16 +222,25 @@ function itemLines(item: ThermalTicketItem, width: number): string[] {
 export function buildDetailedLines(data: ThermalTicketData, width = DEFAULT_TICKET_WIDTH): string[] {
   const lines: string[] = [];
 
-  if (hasText(data.businessName)) lines.push(centerLine(data.businessName, width));
-  if (hasText(data.branchName)) lines.push(centerLine(data.branchName, width));
+  // Encabezado: comercio/sucursal sin repetir el mismo nombre dos veces.
+  const headerNames = [data.businessName, data.branchName]
+    .filter((v): v is string => hasText(v))
+    .map((v) => v.trim())
+    .filter((v, i, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i);
+  for (const name of headerNames) lines.push(centerLine(name, width));
   if (hasText(data.branchTaxId)) lines.push(centerLine(`RUT ${data.branchTaxId.trim()}`, width));
   if (hasText(data.branchAddress)) lines.push(...wrapText(data.branchAddress.trim(), width).map((l) => centerLine(l, width)));
   if (hasText(data.branchPhone)) lines.push(centerLine(`Tel ${data.branchPhone.trim()}`, width));
 
-  lines.push(separator(width));
-  if (hasText(data.documentLabel)) lines.push(centerLine(data.documentLabel.toUpperCase(), width));
+  // Tipo de documento y folio centrados, como un comprobante de verdad.
+  if (hasText(data.documentLabel)) {
+    lines.push(centerLine(data.documentLabel.toUpperCase(), width));
+    if (hasText(data.orderLabel)) lines.push(centerLine(data.orderLabel.trim(), width));
+  } else if (hasText(data.orderLabel)) {
+    lines.push(centerLine(data.orderLabel.trim(), width));
+  }
 
-  lines.push(...columnsLine("Folio", data.orderLabel, width));
+  lines.push(separator(width));
   lines.push(...columnsLine("Fecha", data.date, width));
   if (hasText(data.stationName)) lines.push(...columnsLine("Caja", data.stationName.trim(), width));
   if (hasText(data.cashierName)) lines.push(...columnsLine("Cajero", data.cashierName.trim(), width));
@@ -273,9 +300,13 @@ export function buildCompactLines(data: ThermalTicketData, width = DEFAULT_TICKE
   if (hasText(data.orderType)) lines.push(...columnsLine("Tipo", data.orderType.trim(), width));
   lines.push(separator(width));
 
-  for (const item of data.items) lines.push(...itemLines(item, width));
+  // Sin montos por ítem (formato simple del PDF): solo lo comprado.
+  for (const item of data.items) lines.push(...itemLinesPlain(item, width));
 
   lines.push(separator(width));
+  if (data.deliveryCost != null && data.deliveryCost > 0) {
+    lines.push(...columnsLine("Delivery", formatTicketMoney(data.deliveryCost), width));
+  }
   if (data.total != null) lines.push(...columnsLine("TOTAL", formatTicketMoney(data.total), width));
   lines.push(separator(width));
   lines.push(centerLine(data.footerNote?.trim() || "Gracias", width));
@@ -306,37 +337,29 @@ export function renderTicketText(
 }
 
 /**
- * Ticket ESC/POS completo: init, encabezado centrado, cuerpo alineado a la
- * izquierda, total en negrita, feed y corte parcial.
+ * Ticket ESC/POS completo: init + Font A, layout resuelto con espacios
+ * (centrado y columnas), total en negrita, feed y corte parcial.
  */
 export function buildEscPosTicket(
   data: ThermalTicketData,
   template: ThermalTemplate = "detailed",
   options: ThermalPrintOptions = {},
 ): string {
-  const width = resolveTicketWidth(options);
   const lines = buildTicketLines(data, template, options);
-  const totalLineIndex = lines.findIndex((line) => line.startsWith("TOTAL"));
+  const totalLineIndex = lines.findIndex((line) => line.trimStart().startsWith("TOTAL"));
 
-  let out = ESC.init + ESC.alignCenter;
-  let bodyStarted = false;
+  // Font A + alineación a la izquierda: el layout lo dan los espacios de cada
+  // línea (centerLine/columnsLine). Mezclar alignCenter con padding manual hace
+  // que la impresora centre otra vez y el título se corra.
+  let out = ESC.init + ESC.fontA + ESC.alignLeft;
   lines.forEach((line, index) => {
-    if (!bodyStarted) {
-      out += `${line}\n`;
-      // El separador cierra el encabezado centrado.
-      if (line === separator(width)) {
-        out += ESC.alignLeft;
-        bodyStarted = true;
-      }
-      return;
-    }
     if (index === totalLineIndex) {
       out += `${ESC.boldOn}${line}${ESC.boldOff}\n`;
       return;
     }
     out += `${line}\n`;
   });
-  out += ESC.alignCenter + "\n" + ESC.feedBeforeCut + ESC.cutPartial;
+  out += ESC.feedBeforeCut + ESC.cutPartial;
   return out;
 }
 
@@ -403,14 +426,17 @@ let qzPromise: Promise<Qz> | null = null;
 let securityConfigured = false;
 
 /**
- * Seguridad QZ. Sin backend de firma, QZ muestra un diálogo y el usuario debe
- * aceptar "Recordar esta decisión" (modo MVP/validación).
- * En producción se configuran los endpoints de certificado y firma.
+ * Seguridad QZ.
+ *
+ * Por defecto se usan los endpoints del backend (`QZ_SECURITY_ENDPOINTS`): si
+ * responden, la confianza es silenciosa (producción). Si fallan (p. ej. aún no
+ * existen en dev), se degrada al diálogo manual de QZ — el usuario acepta y
+ * marca "Recordar esta decisión".
  */
 export interface QzSecurityOptions {
-  /** URL que devuelve el certificado público (`digital-certificate.txt`). */
+  /** URL que devuelve el certificado público. `null` fuerza el diálogo manual. */
   certificateUrl?: string | null;
-  /** URL que firma `toSign` con SHA512 y devuelve `{ signature }`. */
+  /** URL que firma `toSign` con SHA512. `null` fuerza el modo sin firma. */
   signUrl?: string | null;
 }
 
@@ -437,12 +463,19 @@ function configureSecurity(qz: Qz, options: QzSecurityOptions): void {
   if (securityConfigured) return;
   qz.security.setSignatureAlgorithm("SHA512");
 
-  const certificateUrl = options.certificateUrl?.trim() || null;
-  const signUrl = options.signUrl?.trim() || null;
+  // Por defecto: endpoints del backend. `null` explícito fuerza modo manual.
+  const certificateUrl =
+    options.certificateUrl !== undefined
+      ? options.certificateUrl?.trim() || null
+      : QZ_SECURITY_ENDPOINTS.certificate;
+  const signUrl =
+    options.signUrl !== undefined
+      ? options.signUrl?.trim() || null
+      : QZ_SECURITY_ENDPOINTS.sign;
 
-  qz.security.setCertificatePromise((resolve, reject) => {
+  qz.security.setCertificatePromise((resolve) => {
     if (!certificateUrl) {
-      // Sin certificado: QZ pide autorización manual al usuario.
+      // Modo manual: QZ pide autorización al usuario.
       resolve(null);
       return;
     }
@@ -451,12 +484,14 @@ function configureSecurity(qz: Qz, options: QzSecurityOptions): void {
         if (!response.ok) throw new Error(`Certificado QZ: HTTP ${response.status}`);
         resolve(await response.text());
       })
-      .catch(reject);
+      .catch(() => {
+        // Sin backend de firma (dev): degrada al diálogo manual de QZ.
+        resolve(null);
+      });
   });
 
-  qz.security.setSignaturePromise((toSign) => (resolve, reject) => {
+  qz.security.setSignaturePromise((toSign) => (resolve) => {
     if (!signUrl) {
-      // Sin firma: QZ acepta el modo no firmado tras el diálogo de confianza.
       resolve(undefined);
       return;
     }
@@ -471,7 +506,10 @@ function configureSecurity(qz: Qz, options: QzSecurityOptions): void {
         const payload = (await response.json()) as { signature?: string };
         resolve(payload.signature);
       })
-      .catch(reject);
+      .catch(() => {
+        // Sin backend de firma: modo no firmado (diálogo de confianza de QZ).
+        resolve(undefined);
+      });
   });
 
   securityConfigured = true;
@@ -557,7 +595,7 @@ export async function testThermalPrint(
       date: now,
       items: [
         { quantity: 1, name: "Impresión térmica OK", totalPrice: 0 },
-        { quantity: 1, name: "Ancho 32 caracteres", totalPrice: 0 },
+        { quantity: 1, name: "Ancho 48 caracteres (80mm)", totalPrice: 0 },
       ],
       total: 0,
       footerNote: "Feed y corte configurados",

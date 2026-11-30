@@ -28,6 +28,39 @@ export interface PosConfig {
   customer_search: boolean;
 }
 
+/** Impresión térmica directa (QZ Tray) por estación. */
+export interface PosThermalConfig {
+  enabled: boolean;
+  printer_name: string;
+  auto_print: boolean;
+  /** Cierra el modal post-venta tras imprimir con éxito. */
+  auto_close: boolean;
+  /** Plantilla para boletas de venta. */
+  template: "detailed" | "compact";
+  /** Plantilla para órdenes/pedidos (comanda, cocina). */
+  template_order: "detailed" | "compact";
+  paper_width: "80" | "58";
+  /**
+   * Caracteres por línea. `null` = automático según el papel (80mm→48, 58mm→32).
+   * Útil cuando la impresora corta a la derecha (p. ej. 42 en vez de 48).
+   */
+  chars_per_line: number | null;
+}
+
+export const DEFAULT_POS_THERMAL_CONFIG: PosThermalConfig = {
+  enabled: false,
+  printer_name: "POS-80C",
+  auto_print: false,
+  auto_close: false,
+  template: "detailed",
+  template_order: "compact",
+  paper_width: "80",
+  chars_per_line: null,
+};
+
+/** Configuración completa de una estación: flags de POS + impresión térmica. */
+export type PosStationConfig = PosConfig & { thermal: PosThermalConfig };
+
 export const DEFAULT_POS_CONFIG: PosConfig = {
   sales: true,
   self_service: false,
@@ -68,7 +101,7 @@ const POS_STATIONS_KEY = "pos_stations";
 /** Key localStorage legacy (configuración local previa a la persistencia en DB). */
 const LEGACY_STORAGE_KEY = "frig.pos-config";
 
-type PosStationsMap = Record<string, PosConfig>;
+type PosStationsMap = Record<string, PosStationConfig>;
 
 function isPosConfig(value: unknown): value is Partial<PosConfig> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -81,12 +114,44 @@ function isPosConfig(value: unknown): value is Partial<PosConfig> {
   );
 }
 
+/** Normaliza la config térmica guardada, ignorando valores inválidos. */
+function parseThermalConfig(value: unknown): PosThermalConfig {
+  const raw = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<
+    string,
+    unknown
+  >;
+  return {
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_POS_THERMAL_CONFIG.enabled,
+    printer_name:
+      typeof raw.printer_name === "string" && raw.printer_name.trim()
+        ? raw.printer_name.trim()
+        : DEFAULT_POS_THERMAL_CONFIG.printer_name,
+    auto_print:
+      typeof raw.auto_print === "boolean" ? raw.auto_print : DEFAULT_POS_THERMAL_CONFIG.auto_print,
+    auto_close:
+      typeof raw.auto_close === "boolean" ? raw.auto_close : DEFAULT_POS_THERMAL_CONFIG.auto_close,
+    template: raw.template === "compact" ? "compact" : "detailed",
+    template_order: raw.template_order === "detailed" ? "detailed" : "compact",
+    paper_width: raw.paper_width === "58" ? "58" : "80",
+    chars_per_line:
+      typeof raw.chars_per_line === "number" && raw.chars_per_line > 0
+        ? Math.floor(raw.chars_per_line)
+        : null,
+  };
+}
+
 function parsePosStations(configurationData: unknown): PosStationsMap {
   const raw = parseConfigurationData(configurationData)[POS_STATIONS_KEY];
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const stations: PosStationsMap = {};
   for (const [id, cfg] of Object.entries(raw as Record<string, unknown>)) {
-    if (isPosConfig(cfg)) stations[id] = { ...DEFAULT_POS_CONFIG, ...cfg };
+    if (!isPosConfig(cfg)) continue;
+    const record = cfg as Record<string, unknown>;
+    stations[id] = {
+      ...DEFAULT_POS_CONFIG,
+      ...cfg,
+      thermal: parseThermalConfig(record.thermal),
+    };
   }
   return stations;
 }
@@ -102,7 +167,14 @@ function drainLegacyStations(): PosStationsMap {
     if (!stations || typeof stations !== "object") return {};
     const result: PosStationsMap = {};
     for (const [id, cfg] of Object.entries(stations)) {
-      if (isPosConfig(cfg)) result[id] = { ...DEFAULT_POS_CONFIG, ...cfg };
+      if (isPosConfig(cfg)) {
+        const record = cfg as Record<string, unknown>;
+        result[id] = {
+          ...DEFAULT_POS_CONFIG,
+          ...cfg,
+          thermal: parseThermalConfig(record.thermal),
+        };
+      }
     }
     window.localStorage.removeItem(LEGACY_STORAGE_KEY);
     return result;
@@ -115,10 +187,29 @@ interface SaveStationConfigInput {
   stationId: string | number;
   /** Parcial a aplicar sobre la config existente. Mutuamente excluyente con `reset`. */
   partial?: Partial<PosConfig>;
+  /** Parcial de impresión térmica; se fusiona con la config térmica actual. */
+  thermal?: Partial<PosThermalConfig>;
   /** Si es true, elimina la config de la estación (vuelve a los valores por defecto). */
   reset?: boolean;
   /** Mapa completo a fusionar (migración one-shot desde localStorage). */
   migrate?: PosStationsMap;
+}
+
+/** Fusiona un parcial sobre la config existente de la estación. */
+function mergeStation(
+  current: PosStationConfig | undefined,
+  input: Pick<SaveStationConfigInput, "partial" | "thermal">,
+): PosStationConfig {
+  return {
+    ...DEFAULT_POS_CONFIG,
+    ...current,
+    ...input.partial,
+    thermal: {
+      ...DEFAULT_POS_THERMAL_CONFIG,
+      ...current?.thermal,
+      ...input.thermal,
+    },
+  };
 }
 
 /**
@@ -154,8 +245,13 @@ export function usePosConfig(stationId?: string | number | null) {
     return masked;
   }, [key, serverStations, isLoading, enabledModules]);
 
+  const thermal = useMemo<PosThermalConfig>(
+    () => ({ ...DEFAULT_POS_THERMAL_CONFIG, ...(key ? serverStations[key]?.thermal : undefined) }),
+    [key, serverStations],
+  );
+
   const saveMutation = useMutation({
-    mutationFn: async ({ stationId: sid, partial, reset, migrate }: SaveStationConfigInput) => {
+    mutationFn: async ({ stationId: sid, partial, thermal: thermalPartial, reset, migrate }: SaveStationConfigInput) => {
       if (!branchId) throw new Error("No se pudo determinar la sucursal");
       // Releer para trabajar sobre el estado fresco (id de fila + JSON previo).
       const configs = await fetchBranchModules(branchId);
@@ -174,7 +270,10 @@ export function usePosConfig(stationId?: string | number | null) {
         if (reset) {
           delete stations[stationKey];
         } else {
-          stations[stationKey] = { ...DEFAULT_POS_CONFIG, ...stations[stationKey], ...partial };
+          stations[stationKey] = mergeStation(stations[stationKey], {
+            partial,
+            thermal: thermalPartial,
+          });
         }
       }
       return updateBranchModuleConfiguration({
@@ -198,7 +297,10 @@ export function usePosConfig(stationId?: string | number | null) {
             if (input.reset) {
               delete stations[stationKey];
             } else {
-              stations[stationKey] = { ...DEFAULT_POS_CONFIG, ...stations[stationKey], ...input.partial };
+              stations[stationKey] = mergeStation(stations[stationKey], {
+                partial: input.partial,
+                thermal: input.thermal,
+              });
             }
           }
           return { ...c, configuration_data: { ...existing, [POS_STATIONS_KEY]: stations } };
@@ -243,5 +345,14 @@ export function usePosConfig(stationId?: string | number | null) {
     saveMutation.mutate({ stationId: targetStationId, reset: true });
   }
 
-  return { config, setConfig, resetConfig, isSaving: saveMutation.isPending };
+  /** Guarda un parcial de impresión térmica para la estación. */
+  function setThermalConfig(
+    targetStationId: string | number | null | undefined,
+    partial: Partial<PosThermalConfig>,
+  ) {
+    if (targetStationId === null || targetStationId === undefined) return;
+    saveMutation.mutate({ stationId: targetStationId, thermal: partial });
+  }
+
+  return { config, thermal, setConfig, setThermalConfig, resetConfig, isSaving: saveMutation.isPending };
 }

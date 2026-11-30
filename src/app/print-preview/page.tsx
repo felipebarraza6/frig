@@ -157,7 +157,7 @@ export default function PrintPreviewPage() {
           <h1 className="text-xl font-semibold">Vista previa de impresión térmica</h1>
           <p className="text-sm text-muted-foreground">
             Página de desarrollo: no requiere sesión ni backend. Muestra el ticket tal como se
-            imprime en 80 mm (32 caracteres).
+            imprime en 80 mm (48 caracteres, Font A).
           </p>
         </header>
 

@@ -30,6 +30,7 @@ import {
 } from "@/lib/api/delivery-zones";
 import { useToast } from "@/lib/store/toast";
 import { cn, formatCLP } from "@/lib/utils";
+import { ThermalPrinterSettings } from "@/components/pos/thermal-printer-settings";
 
 interface PosConfigModalProps {
   open: boolean;
@@ -136,7 +137,7 @@ export function PosConfigModal({
   onClose,
   stationId,
 }: PosConfigModalProps) {
-  const { config, setConfig, resetConfig, isSaving } = usePosConfig(stationId ?? undefined);
+  const { config, thermal, setConfig, setThermalConfig, resetConfig, isSaving } = usePosConfig(stationId ?? undefined);
   const { enabledModules, isLoading: modulesLoading } = useBranchModules();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -280,6 +281,29 @@ export function PosConfigModal({
     ? `${station.name}${station.code ? ` · ${station.code}` : ""}`
     : "Selecciona una estación para configurar sus funciones.";
 
+  // Submenú: una pestaña por sección para evitar el scroll del modal.
+  // Etiquetas cortas: los títulos completos no caben en la barra.
+  const TAB_LABELS: Record<string, string> = {
+    "Modo de operación": "Operación",
+    "Finanzas y pagos": "Pagos",
+    Inventario: "Inventario",
+    Servicio: "Servicio",
+    Órdenes: "Órdenes",
+    Impresión: "Impresión",
+    Despacho: "Despacho",
+  };
+  const tabs = [
+    ...visibleSections.map((section) => ({
+      id: section.title,
+      label: TAB_LABELS[section.title] ?? section.title,
+    })),
+    { id: "Impresión", label: "Impresión" },
+    { id: "Despacho", label: "Despacho" },
+  ];
+  const [activeTab, setActiveTab] = useState<string>(tabs[0]?.id ?? "Impresión");
+  const currentTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : (tabs[0]?.id ?? "");
+  const activeFlagSection = visibleSections.find((section) => section.title === currentTab);
+
   return (
     <Modal
       open={open}
@@ -291,60 +315,87 @@ export function PosConfigModal({
         </div>
       }
       description={description}
-      size="md"
+      size="lg"
     >
-      <ModalBody className="space-y-6">
+      <ModalBody className="space-y-4">
         {!stationId && (
           <p className="rounded-xl border border-amber-200/60 bg-amber-500/5 p-3 text-sm text-amber-700">
             No se ha seleccionado una estación. Cierra este diálogo y elige una estación para configurar.
           </p>
         )}
-        {visibleSections.map((section) => (
-          <div key={section.title}>
-            <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {section.title}
-            </h3>
-            <div className="flex flex-col gap-3">
-              {section.items.map((item) => {
-                const checked = config[item.key];
-                return (
-                  <div
-                    key={item.key}
-                    className={cn(
-                      "flex items-start justify-between gap-4 rounded-xl border border-border/60 bg-muted/20 p-3",
-                      item.key === "sales" && !checked && "border-amber-200/60 bg-amber-500/5",
+
+        {/* Submenú de secciones */}
+        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Secciones de configuración">
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={currentTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={cn(
+                "shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                currentTab === tab.id
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeFlagSection && (
+          <div className="flex flex-col gap-2">
+            {activeFlagSection.items.map((item) => {
+              const checked = config[item.key];
+              return (
+                <div
+                  key={item.key}
+                  className={cn(
+                    "flex items-start justify-between gap-4 rounded-xl border border-border/60 bg-muted/20 p-2.5",
+                    item.key === "sales" && !checked && "border-amber-200/60 bg-amber-500/5",
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-foreground">
+                      {item.label}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {item.description}
+                    </p>
+                    {item.key === "sales" && !checked && (
+                      <p className="mt-1 text-xs font-medium text-amber-700">
+                        Si desactivas las ventas el terminal no podrá registrar
+                        operaciones de venta.
+                      </p>
                     )}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-foreground">
-                        {item.label}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {item.description}
-                      </p>
-                      {item.key === "sales" && !checked && (
-                        <p className="mt-1 text-xs font-medium text-amber-700">
-                          Si desactivas las ventas el terminal no podrá registrar
-                          operaciones de venta.
-                        </p>
-                      )}
-                    </div>
-                    <Switch
-                      checked={checked}
-                      onCheckedChange={(v) => update(item.key, v)}
-                      disabled={!stationId || isSaving}
-                      aria-label={item.label}
-                    />
                   </div>
-                );
-              })}
-            </div>
+                  <Switch
+                    checked={checked}
+                    onCheckedChange={(v) => update(item.key, v)}
+                    disabled={!stationId || isSaving}
+                    aria-label={item.label}
+                  />
+                </div>
+              );
+            })}
           </div>
-        ))}
-        <div>
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Despacho
-          </h3>
+        )}
+
+        {currentTab === "Impresión" && (
+          <ThermalPrinterSettings
+            config={thermal}
+            onChange={(partial) => {
+              if (!stationId) return;
+              setThermalConfig(stationId, partial);
+            }}
+            disabled={!stationId || isSaving}
+          />
+        )}
+
+        {currentTab === "Despacho" && (
+          <div>
           <div className="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 p-3">
             <p className="text-sm font-medium text-foreground">Costo de despacho por defecto</p>
             <p className="text-xs text-muted-foreground">
@@ -450,7 +501,8 @@ export function PosConfigModal({
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        )}
       </ModalBody>
       <ModalFooter>
         <span className="mr-auto text-xs text-muted-foreground">

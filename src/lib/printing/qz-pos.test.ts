@@ -43,13 +43,15 @@ describe("formatTicketMoney", () => {
 });
 
 describe("resolveTicketWidth", () => {
-  it("usa 32 por defecto", () => {
+  it("usa 48 en 80mm (Font A) por defecto", () => {
     expect(resolveTicketWidth()).toBe(DEFAULT_TICKET_WIDTH);
-    expect(DEFAULT_TICKET_WIDTH).toBe(32);
+    expect(DEFAULT_TICKET_WIDTH).toBe(48);
+    expect(resolveTicketWidth({ paperWidth: "80" })).toBe(48);
+    expect(resolveTicketWidth({ paperWidth: "58" })).toBe(32);
   });
 
   it("respeta el ancho explícito", () => {
-    expect(resolveTicketWidth({ width: 48 })).toBe(48);
+    expect(resolveTicketWidth({ width: 42 })).toBe(42);
   });
 });
 
@@ -59,13 +61,25 @@ describe("buildDetailedLines", () => {
     const text = lines.join("\n");
     expect(text).toContain("Frig");
     expect(text).toContain("BOLETA");
-    expect(text).toContain("Folio");
+    // El folio va centrado bajo el tipo de documento, sin etiqueta "Folio".
     expect(text).toContain("#001234");
+    const boletaIdx = lines.findIndex((l) => l.includes("BOLETA"));
+    expect(lines[boletaIdx + 1]).toContain("#001234");
     expect(text).toContain("2x Hamburguesa");
     expect(text).toContain("+ Queso extra");
     expect(text).toContain("Nota: Sin cebolla");
     expect(text).toContain("TOTAL");
     expect(text).toContain("$17.470");
+  });
+
+  it("no repite el nombre del comercio cuando coincide con la sucursal", () => {
+    const lines = buildDetailedLines({
+      ...BASE,
+      businessName: "Bizantni Gelato",
+      branchName: "bizantni gelato",
+    });
+    const names = lines.filter((l) => l.toLowerCase().includes("bizantni"));
+    expect(names).toHaveLength(1);
   });
 
   it("no imprime null/undefined cuando faltan datos", () => {
@@ -104,7 +118,7 @@ describe("buildDetailedLines", () => {
     expect(text).toContain("$2.530");
   });
 
-  it("respeta el ancho de 32 caracteres", () => {
+  it("respeta el ancho indicado", () => {
     const lines = buildDetailedLines(
       { ...BASE, items: [{ quantity: 1, name: "Producto con un nombre extremadamente largo que debe cortarse" }] },
       32,
@@ -134,6 +148,15 @@ describe("buildCompactLines", () => {
     expect(text).not.toContain("Efectivo");
   });
 
+  it("lista los productos sin montos por ítem: solo el total", () => {
+    const text = buildCompactLines(BASE).join("\n");
+    expect(text).toContain("2x Hamburguesa");
+    // Sin precio por línea (el monto del ítem no debe aparecer).
+    expect(text).not.toContain("$16.980");
+    expect(text).toContain("TOTAL");
+    expect(text).toContain("$17.470");
+  });
+
   it("es más corto que el detallado", () => {
     expect(buildCompactLines(BASE).length).toBeLessThan(buildDetailedLines(BASE).length);
   });
@@ -157,8 +180,10 @@ describe("renderTicketText", () => {
 describe("buildEscPosTicket", () => {
   const payload = buildEscPosTicket(BASE, "detailed");
 
-  it("inicia con ESC @ y centra el encabezado", () => {
-    expect(payload.startsWith("\x1B\x40\x1B\x61\x01")).toBe(true);
+  it("inicia con ESC @, fija Font A y alinea a la izquierda", () => {
+    // El layout lo dan los espacios de cada línea; no se usa alignCenter para
+    // evitar el doble centrado (la impresora ignoraría los espacios finales).
+    expect(payload.startsWith("\x1B\x40\x1D\x21\x00\x1B\x61\x00")).toBe(true);
   });
 
   it("termina con feed y corte parcial validados", () => {
