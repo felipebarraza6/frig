@@ -385,7 +385,9 @@ export function useCanViewCashRegisterHistory(): boolean {
 
 /**
  * True si el usuario puede anular movimientos y cerrar/reabrir caja:
- * OWNER de la sucursal activa, o super admin / staff.
+ * OWNER o ADMIN_LOCAL de la sucursal activa, o super admin / staff.
+ * ADMIN_LOCAL con los mismos permisos que OWNER en ventas (cerrar cajas de
+ * días anteriores), igual que el backend (_can_manage_cash_movements).
  * Versión pura para tests y guards fuera de React.
  */
 export function canManageCashMovements(
@@ -398,10 +400,10 @@ export function canManageCashMovements(
   const assignment = user.branch_assignments?.find(
     (a) => String(a.branch_id) === String(currentBranchId),
   );
-  return normalizeRole(assignment?.role_code) === "OWNER";
+  return ["OWNER", "ADMIN_LOCAL"].includes(normalizeRole(assignment?.role_code) ?? "");
 }
 
-/** True si el usuario puede anular movimientos y cerrar/reabrir caja (OWNER o super admin). */
+/** True si el usuario puede anular movimientos y cerrar/reabrir caja (OWNER, ADMIN_LOCAL o super admin). */
 export function useCanManageCashMovements(): boolean {
   const user = useSessionStore((s) => s.user);
   const currentBranchId = useSessionStore((s) => s.currentBranchId);

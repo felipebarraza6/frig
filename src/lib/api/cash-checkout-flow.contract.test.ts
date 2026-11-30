@@ -133,8 +133,8 @@ describe("flujo: caja + cobro (contrato mock)", () => {
   });
 });
 
-describe("regla: cerrar caja solo OWNER", () => {
-  it("OWNER / superadmin pueden; cajero y mesero no", async () => {
+describe("regla: cerrar caja OWNER y ADMIN_LOCAL", () => {
+  it("OWNER / ADMIN_LOCAL / superadmin pueden; cajero y mesero no", async () => {
     const { canManageCashMovements } = await import("../store/session");
     const user = (role: string, branchId = 7) =>
       ({
@@ -142,7 +142,7 @@ describe("regla: cerrar caja solo OWNER", () => {
       }) as never;
 
     expect(canManageCashMovements(user("OWNER"), "7")).toBe(true);
-    expect(canManageCashMovements(user("ADMIN_LOCAL"), "7")).toBe(false);
+    expect(canManageCashMovements(user("ADMIN_LOCAL"), "7")).toBe(true);
     expect(canManageCashMovements(user("CAJERO"), "7")).toBe(false);
     expect(canManageCashMovements(user("MESERO"), "7")).toBe(false);
     expect(canManageCashMovements(user("OWNER"), "8")).toBe(false);
