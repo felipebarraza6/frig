@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plug, Printer, Usb } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { type PosThermalConfig } from "@/lib/store/pos-config";
@@ -162,26 +163,68 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
               <SectionTitle>Impresora</SectionTitle>
               {statusBadge}
             </div>
-            {printers.length > 0 ? (
-              <select
-                aria-label="Impresora"
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                value={config.printer_name}
-                onChange={(event) => {
-                  onChange({ printer_name: event.target.value });
-                  writeThermalPrinter(event.target.value);
-                }}
-                disabled={disabled}
-              >
-                {!printers.includes(config.printer_name) && (
-                  <option value={config.printer_name}>{config.printer_name}</option>
+            {status === "connected" ? (
+              <>
+                {printers.length > 0 ? (
+                  <select
+                    aria-label="Impresora"
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    value={config.printer_name}
+                    onChange={(event) => {
+                      onChange({ printer_name: event.target.value });
+                      writeThermalPrinter(event.target.value);
+                    }}
+                    disabled={disabled}
+                  >
+                    {!printers.includes(config.printer_name) && (
+                      <option value={config.printer_name}>{config.printer_name}</option>
+                    )}
+                    {printers.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <Input
+                    aria-label="Impresora"
+                    value={config.printer_name}
+                    onChange={(event) => {
+                      onChange({ printer_name: event.target.value });
+                      writeThermalPrinter(event.target.value);
+                    }}
+                    placeholder="Nombre exacto de la impresora (p. ej. POS-80)"
+                    disabled={disabled}
+                  />
                 )}
-                {printers.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={test}
+                    isLoading={testing}
+                    disabled={disabled || !config.printer_name.trim()}
+                  >
+                    <Printer className="h-3.5 w-3.5" /> Probar impresión
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void connect()}
+                    disabled={disabled}
+                  >
+                    <Plug className="h-3.5 w-3.5" /> Reconectar
+                  </Button>
+                </div>
+                {printers.length === 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    QZ conectado, sin impresoras detectadas en esta PC. Escribe el
+                    nombre exacto de la impresora cuando la conectes.
+                  </p>
+                )}
+              </>
             ) : (
               <div className="flex items-center gap-2">
                 <Button
@@ -203,29 +246,6 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
                   disabled={disabled || !config.printer_name.trim()}
                 >
                   <Printer className="h-3.5 w-3.5" /> Probar
-                </Button>
-              </div>
-            )}
-            {printers.length > 0 && (
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={test}
-                  isLoading={testing}
-                  disabled={disabled || !config.printer_name.trim()}
-                >
-                  <Printer className="h-3.5 w-3.5" /> Probar impresión
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void connect()}
-                  disabled={disabled || status === "connecting"}
-                >
-                  <Plug className="h-3.5 w-3.5" /> Reconectar
                 </Button>
               </div>
             )}

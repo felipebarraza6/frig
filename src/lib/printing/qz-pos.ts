@@ -535,12 +535,25 @@ export async function isQzConnected(): Promise<boolean> {
   }
 }
 
-/** Nombres de impresoras instaladas en la PC (según QZ). */
+/**
+ * Nombres de impresoras instaladas en la PC (según QZ).
+ *
+ * Una lista vacía NO es error: la conexión con QZ está viva aunque no haya
+ * impresoras (p. ej. recién instalado o sin rollo conectado). Solo falla si
+ * QZ no se puede contactar.
+ */
 export async function listQzPrinters(options: QzSecurityOptions = {}): Promise<string[]> {
   const qz = await connectQz(options);
-  const found = await qz.printers.find();
-  if (Array.isArray(found)) return found.map(String);
-  return found ? [String(found)] : [];
+  try {
+    const found = await qz.printers.find();
+    if (Array.isArray(found)) return found.map(String);
+    return found ? [String(found)] : [];
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err ?? "");
+    // QZ lanza "No printers found" cuando no hay dispositivos: no es error de conexión.
+    if (/no printers|no .*found|empty|not found/i.test(message)) return [];
+    throw err;
+  }
 }
 
 export interface ThermalPrintResult {
