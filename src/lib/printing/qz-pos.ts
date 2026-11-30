@@ -561,11 +561,14 @@ export interface ThermalPrintResult {
   template: ThermalTemplate;
 }
 
-function friendlyQzError(err: unknown): Error {
+export function friendlyQzError(err: unknown): Error {
   const message = err instanceof Error ? err.message : String(err ?? "");
   if (/websocket|connect|ECONNREFUSED|refused/i.test(message)) {
     return new Error(
-      "No se pudo conectar con QZ Tray. Verifica que esté instalado y abierto en esta PC.",
+      "No se pudo conectar con QZ Tray. Verifica que esté instalado y abierto en esta PC. " +
+        "Si la página es HTTPS (producción), el navegador también puede estar bloqueando el " +
+        "acceso a la red local: revisa el icono a la izquierda de la barra de direcciones y " +
+        "permite el acceso a dispositivos locales.",
     );
   }
   if (/printer|not found|no such/i.test(message)) {

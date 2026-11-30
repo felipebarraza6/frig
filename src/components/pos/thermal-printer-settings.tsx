@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { type PosThermalConfig } from "@/lib/store/pos-config";
 import {
+  friendlyQzError,
   listQzPrinters,
   readThermalPrinter,
   testThermalPrint,
@@ -84,11 +85,8 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
         }
       } catch (err) {
         setStatus("error");
-        if (!auto || !err) {
-          setMessage(
-            err instanceof Error ? err.message : "No se pudo conectar con QZ Tray",
-          );
-        }
+        // Mensaje guía: en HTTPS (producción) el navegador puede bloquear la red local.
+        setMessage(friendlyQzError(err).message);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- se re-evalúa con cada intento
