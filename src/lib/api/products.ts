@@ -65,7 +65,8 @@ export async function fetchProducts(filter: ProductsFilter = {}): Promise<Yggdra
     return apiFetch<YggdraPaginated>(filter.previous);
   }
   const qs = new URLSearchParams();
-  if (filter.search) qs.set("name__icontains", filter.search);
+  const search = filter.search?.trim();
+  if (search) qs.set("search", search);
   if (filter.category) qs.set("category", String(filter.category));
   appendMulti(qs, "product_type", filter.product_type);
   if (filter.is_for_sale !== undefined) qs.set("is_for_sale", String(filter.is_for_sale));
@@ -254,7 +255,8 @@ export async function setProductActive(id: number, isActive: boolean): Promise<Y
 
 export function exportProducts(filter: ProductsFilter, format: "excel" | "pdf"): Promise<ApiFileResult> {
   const qs = new URLSearchParams();
-  if (filter.search) qs.set("name__icontains", filter.search);
+  const search = filter.search?.trim();
+  if (search) qs.set("search", search);
   if (filter.category) qs.set("category", String(filter.category));
   appendMulti(qs, "product_type", filter.product_type);
   if (filter.is_for_sale !== undefined) qs.set("is_for_sale", String(filter.is_for_sale));
