@@ -37,6 +37,7 @@ import { useOnline } from "@/lib/hooks/use-online";
 import { ApiError } from "@/lib/api/client";
 import { loginPath } from "@/lib/login-slug";
 import { TrialBanner } from "@/components/trial-banner";
+import { useEntryTransition } from "@/lib/store/entry-transition";
 
 const HIDDEN_SIDEBAR_PATHS = ["/pos/terminal", "/kds/terminal", "/kds/monitor", "/tables/map/full"];
 
@@ -312,14 +313,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     subscriptionLocked,
   ]);
 
-  if (!hasHydrated || !user) {
-    return (
-      <div className="flex flex-1 items-center justify-center bg-background">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-muted border-t-primary" />
-      </div>
-    );
-  }
-
   // Fail-closed solo en el contenido de `main`. El chrome (sidebar + dock
   // inferior) permanece montado para que el nav móvil no parpadee al cambiar
   // de ruta / mientras carga el candado de suscripción.
@@ -327,6 +320,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     (!isRouteModuleEnabled && pathname !== "/dashboard" && !subscriptionLocked) ||
     (isSuperAdmin && !isAllowed(pathname, [...SUPERADMIN_ALLOWED_PATHS])) ||
     (subscriptionLocked && !isSubscriptionLockAllowedPath(pathname));
+
+  // Capa de ingreso (login → app): se abre cuando el contenido de la ruta ya
+  // puede pintarse, no antes. Sin capa activa es un no-op.
+  const markEntryReady = useEntryTransition((s) => s.markAppReady);
+  const contentReady = hasHydrated && !!user && !blockPageContent;
+  useEffect(() => {
+    if (contentReady) markEntryReady();
+  }, [contentReady, pathname, markEntryReady]);
+
+  if (!hasHydrated || !user) {
+    return (
+      <div className="flex flex-1 items-center justify-center bg-background">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-muted border-t-primary" />
+      </div>
+    );
+  }
 
   const showChrome = !shouldHideSidebar;
 

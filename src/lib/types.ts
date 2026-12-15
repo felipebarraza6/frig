@@ -254,6 +254,8 @@ export interface LoginCompleteResponse {
   demo_expires_at?: string | null;
   /** true cuando el usuario fue creado vía checkout sin contraseña y debe definir una. */
   must_set_password?: boolean;
+  /** Opcional (el backend aún no lo envía): true si es el primer ingreso de la cuenta. */
+  first_login?: boolean;
   user: User;
   branches: Branch[];
   owned_organizations?: Organization[];
