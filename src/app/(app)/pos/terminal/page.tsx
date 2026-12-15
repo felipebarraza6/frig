@@ -544,7 +544,7 @@ export default function PosPage() {
   const closeCashRegisterMutation = useMutation({
     mutationFn: () => {
       if (!canManageCashMovements) {
-        throw new Error("Solo el dueño puede cerrar la caja");
+        throw new Error("Solo el dueño o el administrador local pueden cerrar la caja");
       }
       if (!currentCashRegister) throw new Error("No hay caja abierta");
       const notes = cashRegisterCloseNotes.trim();
@@ -2819,7 +2819,7 @@ export default function PosPage() {
                 ) : (
                   <p className="flex items-center gap-2 self-center text-xs text-muted-foreground">
                     <Lock className="h-3.5 w-3.5" />
-                    Solo el dueño puede cerrar la caja.
+                    Solo el dueño o el administrador local pueden cerrar la caja.
                   </p>
                 )
               ) : canOpenCashRegister ? (
