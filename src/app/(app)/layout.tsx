@@ -334,6 +334,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <RealtimeProvider>
       <ProductIdentity />
       <ForbiddenListener />
+      <a
+        href="#contenido-principal"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+      >
+        Saltar al contenido
+      </a>
       <div className="relative flex min-h-full">
         {!online && (
           <div
@@ -363,8 +369,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         )}
 
         <main
+          id="contenido-principal"
+          tabIndex={-1}
           className={cn(
-            "relative z-[1] flex min-h-full min-w-0 flex-1 flex-col overscroll-y-contain bg-transparent",
+            "relative z-[1] flex min-h-full min-w-0 flex-1 flex-col overscroll-y-contain bg-transparent outline-none",
             showChrome && [
               // El pin reserva espacio; el hover expande como overlay sin mover el layout.
               sidebarExpanded ? "md:ml-60" : "md:ml-16",

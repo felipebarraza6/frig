@@ -845,3 +845,34 @@ a {
     animation: none;
   }
 }
+
+/*
+ * Accesibilidad — foco visible y movimiento reducido.
+ *
+ * Foco: todo control que recibe foco con teclado muestra un anillo del color
+ * de marca. Va en @layer base para que los componentes que ya dibujan su
+ * propio anillo (focus-visible:ring-*) lo reemplacen sin pelear.
+ */
+@layer base {
+  :where(a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"]), [role="button"], [role="tab"], [role="switch"], [role="menuitem"], [contenteditable="true"]):focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Movimiento reducido: si el sistema lo pide, las animaciones y transiciones
+ * CSS terminan al instante. Framer Motion ya respeta la preferencia vía
+ * <MotionConfig reducedMotion="user"> (providers.tsx). Los spinners de carga
+ * siguen girando porque comunican estado.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *:not(.animate-spin)::before,
+  *:not(.animate-spin)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
