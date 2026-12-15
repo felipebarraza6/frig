@@ -78,6 +78,8 @@ import { CheckoutModal } from "@/components/landing/checkout-modal";
 import { ProductInteractivePreview } from "@/components/landing/product-interactive-preview";
 import { PassRail } from "@/components/landing/pass-rail";
 import { TicketFeed } from "@/components/landing/ticket-feed";
+import { NeonIdentity, type NeonIdentityCase } from "@/components/landing/neon-identity";
+import { LandingStatsSection } from "@/components/landing/landing-stats";
 import "@/components/landing/landing-gastro.css";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -428,6 +430,7 @@ function Hero({
   entering,
   onReenter,
   brand,
+  cases,
 }: {
   hero: LandingHero | null;
   ctas?: { primary?: LandingCta; secondary?: LandingCta };
@@ -435,7 +438,10 @@ function Hero({
   entering: boolean;
   onReenter: () => void;
   brand: LandingBrand;
+  cases: NeonIdentityCase[];
 }) {
+  // Color de la marca de ejemplo encendida en el letrero neón.
+  const [identity, setIdentity] = useState("#c67d52");
   // Contenido dinámico: el endpoint manda; el copy local es solo fallback.
   const headline = brand.isFrig
     ? LANDING_VALUE_PROP.headline
@@ -455,13 +461,18 @@ function Hero({
   // no entera. El contenido del hero queda estático (el fondo ya se mueve).
 
   return (
-    <section id="inicio" className="relative z-10 min-h-[calc(100dvh-4.5rem)]">
+    <section
+      id="inicio"
+      className="relative z-10 min-h-[calc(100dvh-4.5rem)]"
+      style={brand.isFrig ? ({ "--identity": identity } as React.CSSProperties) : undefined}
+    >
       {brand.isFrig && (
         <HeroFriggReveal
           src={publicAsset(LANDING_ORIGIN.image)}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
       )}
+      {brand.isFrig && <div className="hero-identity-glow pointer-events-none absolute inset-0" aria-hidden />}
       <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-4.5rem)] max-w-4xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
         {savedUser && (
           <div className="mb-8 flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.04] py-1.5 pl-1.5 pr-4">
@@ -534,6 +545,17 @@ function Hero({
           >
             {continuation}
           </motion.p>
+        ) : null}
+
+        {brand.isFrig && cases.length > 0 ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.45, delay: 0.3, ease: "easeOut" }}
+            className="mt-8"
+          >
+            <NeonIdentity cases={cases} onColorChange={setIdentity} />
+          </motion.div>
         ) : null}
 
         <motion.div
@@ -737,17 +759,9 @@ function demoMonogram(name: string): string {
     .join("");
 }
 
-function UseCases({
-  items,
-  brand,
-  plan,
-}: {
-  items?: LandingUseCaseItem[];
-  brand: LandingBrand;
-  plan?: React.ReactNode;
-}) {
-  // Endpoint manda (orden + activos); fallback local si no viene nada.
-  const cases = items
+/** Endpoint manda (orden + activos); fallback local si no viene nada. */
+function resolveUseCases(items: LandingUseCaseItem[] | undefined): NeonIdentityCase[] {
+  return items
     ? items
         .filter((u) => u.active)
         .sort((a, b) => a.order - b.order)
@@ -759,6 +773,17 @@ function UseCases({
           highlight: u.highlight,
         }))
     : LANDING_USE_CASES;
+}
+
+function UseCases({
+  cases,
+  brand,
+  plan,
+}: {
+  cases: NeonIdentityCase[];
+  brand: LandingBrand;
+  plan?: React.ReactNode;
+}) {
   return (
     <section id="demos" className="relative z-10 scroll-mt-20 py-12 sm:py-16">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
@@ -1256,6 +1281,7 @@ export function LandingSite() {
   const group = configQuery.data?.group;
   const content = configQuery.data?.content ?? null;
   const heroCopy = group?.hero ?? null;
+  const useCases = useMemo(() => resolveUseCases(content?.use_cases), [content?.use_cases]);
   const contactEmail =
     content?.contact?.email || group?.contact_email || DEMO_CONTACTS.to;
   const demoSubject = content?.contact?.demo_subject || DEMO_CONTACTS.subject;
@@ -1295,13 +1321,16 @@ export function LandingSite() {
           entering={entering}
           onReenter={handleReenter}
           brand={brand}
+          cases={useCases}
         />
         {/* Las comandas de ejemplo son de Frig; una marca propia no las hereda. */}
         {brand.isFrig && <PassRail rail="comanda" />}
+        {/* Cifras anónimas de los clientes de Frig; una marca propia no las muestra. */}
+        <LandingStatsSection group={checkoutGroup} enabled={brand.isFrig} />
         <SimuladorSection />
         {brand.isFrig && <PassRail rail="cobro" className="-mt-10 sm:-mt-16" />}
         <UseCases
-          items={content?.use_cases}
+          cases={useCases}
           brand={brand}
           plan={
             <PricingSection
