@@ -8,13 +8,15 @@
  * intervenir si no está instalado/abierto.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plug, Printer, Usb } from "lucide-react";
+import { Download, Plug, Printer, Usb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { type PosThermalConfig } from "@/lib/store/pos-config";
 import {
+  QZ_OVERRIDE_FILENAME,
+  downloadQzOverrideCertificate,
   friendlyQzError,
   listQzPrinters,
   readThermalPrinter,
@@ -63,6 +65,8 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
   const [printers, setPrinters] = useState<string[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
+  const [downloadingCert, setDownloadingCert] = useState(false);
+  const [certMessage, setCertMessage] = useState<string | null>(null);
   // Evita el doble auto-conect en StrictMode.
   const autoTriedRef = useRef(false);
 
@@ -117,6 +121,18 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
       setTesting(false);
     }
   }, [config.printer_name, config.paper_width, config.chars_per_line]);
+
+  const downloadCertificate = useCallback(async () => {
+    setDownloadingCert(true);
+    setCertMessage(null);
+    try {
+      await downloadQzOverrideCertificate();
+    } catch (err) {
+      setCertMessage(err instanceof Error ? err.message : "No se pudo descargar el certificado");
+    } finally {
+      setDownloadingCert(false);
+    }
+  }, []);
 
   const statusBadge = (
     <span
@@ -364,7 +380,7 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
             <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
               ¿Primera vez en esta PC?
             </summary>
-            <ol className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+            <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-muted-foreground">
               <li>
                 <a
                   className="text-primary underline-offset-2 hover:underline"
@@ -376,9 +392,42 @@ export function ThermalPrinterSettings({ config, onChange, disabled }: ThermalPr
                 </a>
                 .
               </li>
-              <li>Ábrelo y déjalo en la bandeja del sistema.</li>
-              <li>Vuelve aquí: se conecta solo. Elige tu impresora y pulsa “Probar”.</li>
-              <li>La primera vez QZ pide confianza: marca “Recordar” y acepta.</li>
+              <li>
+                Descarga el certificado de Frig:{" "}
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-primary underline-offset-2 hover:underline disabled:opacity-60"
+                  onClick={() => void downloadCertificate()}
+                  disabled={downloadingCert}
+                >
+                  <Download className="h-3 w-3" />
+                  {downloadingCert ? "Descargando…" : `Descargar ${QZ_OVERRIDE_FILENAME}`}
+                </button>
+                {certMessage && (
+                  <span className="mt-0.5 block text-destructive" role="status">
+                    {certMessage}
+                  </span>
+                )}
+              </li>
+              <li>
+                Cópialo, con el nombre exacto <code>{QZ_OVERRIDE_FILENAME}</code>, en la carpeta de QZ Tray:
+                <span className="mt-0.5 block font-mono text-[10px] text-foreground/80">
+                  Windows: C:\Program Files\QZ Tray\
+                </span>
+                <span className="block font-mono text-[10px] text-foreground/80">
+                  Mac: /Applications/QZ Tray.app/Contents/Resources/
+                </span>
+                <span className="block">Windows pedirá permiso de administrador para pegarlo.</span>
+              </li>
+              <li>Cierra QZ Tray (clic derecho en su ícono › Exit) y vuelve a abrirlo.</li>
+              <li>
+                Si antes bloqueaste Frig: en QZ Tray abre Advanced › Site Manager y borra la fila
+                bloqueada de Frig.
+              </li>
+              <li>
+                Vuelve aquí, elige tu impresora y pulsa “Probar”. Ya no debería pedir permiso; si lo
+                pide, revisa el nombre y la carpeta del paso 3.
+              </li>
             </ol>
           </details>
         </div>

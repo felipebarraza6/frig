@@ -7,6 +7,7 @@ import {
   buildTicketLines,
   formatTicketMoney,
   normalizeText,
+  publicCertificatePem,
   renderTicketText,
   resolveTicketWidth,
   type ThermalTicketData,
@@ -198,5 +199,27 @@ describe("buildEscPosTicket", () => {
     const compact = buildEscPosTicket(BASE, "compact");
     expect(compact).toContain("TOTAL");
     expect(compact).not.toContain("Cliente");
+  });
+});
+
+describe("publicCertificatePem", () => {
+  const CERT = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ2Vy\n-----END CERTIFICATE-----";
+
+  it("acepta un certificado público y agrega salto final", () => {
+    expect(publicCertificatePem(`\n${CERT}\n`)).toBe(`${CERT}\n`);
+  });
+
+  it("rechaza cualquier llave privada", () => {
+    const key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
+    expect(publicCertificatePem(`${CERT}\n${key}`)).toBeNull();
+    expect(publicCertificatePem(key)).toBeNull();
+    expect(publicCertificatePem("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----")).toBeNull();
+  });
+
+  it("rechaza respuestas vacías, HTML o con varios certificados", () => {
+    expect(publicCertificatePem("")).toBeNull();
+    expect(publicCertificatePem(null)).toBeNull();
+    expect(publicCertificatePem("<html>error</html>")).toBeNull();
+    expect(publicCertificatePem(`${CERT}\n${CERT}`)).toBeNull();
   });
 });
