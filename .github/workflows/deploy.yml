@@ -23,6 +23,10 @@ concurrency:
 
 jobs:
   build:
+    # Solo se publica `production`. Así un "Run workflow" desde otra rama no
+    # sube a producción algo que no está mergeado (y que el próximo deploy
+    # borraría sin aviso).
+    if: github.ref == 'refs/heads/production'
     runs-on: ubuntu-latest
     env:
       NEXT_TELEMETRY_DISABLED: "1"

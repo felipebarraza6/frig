@@ -1,0 +1,98 @@
+# Aviso de ramas con trabajo que no está en production.
+#
+# Producción es lo que está en `production` (deploy.yml publica cada push).
+# Si un cambio se queda en otra rama, no está publicado y se pierde en el
+# próximo deploy. Este workflow mantiene un solo issue abierto con esas
+# ramas, y lo cierra cuando ya no queda ninguna.
+#
+# Corre los lunes, después de cada push a production y a mano.
+# Ojo: el cron de GitHub usa el archivo de la rama por defecto del repo.
+name: Ramas sin publicar
+
+on:
+  schedule:
+    - cron: "0 12 * * 1" # lunes 09:00 en Chile (UTC-3)
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: unpublished-branches
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Buscar ramas con trabajo fuera de production
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*'
+          bash .github/scripts/unpublished-branches.sh origin/production > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Abrir, actualizar o cerrar el issue
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const label = 'ramas-sin-publicar';
+            const title = 'Ramas con trabajo que no está en production';
+            const report = fs.readFileSync('report.md', 'utf8').trim();
+            const clean = !report.startsWith('|');
+
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', labels: label, per_page: 100,
+            });
+            const existing = issues.find(i => !i.pull_request && i.title === title);
+
+            if (clean) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: '✅ Ya no quedan ramas con trabajo fuera de `production`. Cierro el issue.',
+                });
+                await github.rest.issues.update({
+                  owner, repo, issue_number: existing.number, state: 'closed', state_reason: 'completed',
+                });
+              }
+              return;
+            }
+
+            const body = [
+              'Estas ramas tienen cambios que **no están en `production`**, o sea, no están publicados en frig.yggdra.cl.',
+              '',
+              report,
+              '',
+              'Para cada una: si el cambio se quiere, abre un PR a `production`. Si ya no sirve, borra la rama.',
+              '',
+              `_Actualizado automáticamente: ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC._`,
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+              return;
+            }
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: label });
+            } catch (e) {
+              if (e.status !== 404) throw e;
+              await github.rest.issues.createLabel({
+                owner, repo, name: label, color: 'fbca04',
+                description: 'Trabajo en ramas que no llegó a production',
+              });
+            }
+            await github.rest.issues.create({ owner, repo, title, labels: [label], body });
