@@ -632,7 +632,7 @@ export default function CashRegisterPage() {
   const openingAmount = toNum(cashRegister?.opening_amount ?? summary?.opening_amount);
 
   // Política: cualquier miembro de sucursal puede cash in/out con caja abierta.
-  // Cerrar / anular / histórico = OWNER (canManageMovements).
+  // Cerrar / anular / histórico = OWNER o ADMIN_LOCAL (canManageMovements).
   const movementsLocked = !isOpen;
 
   return (
