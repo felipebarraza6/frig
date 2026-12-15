@@ -445,6 +445,51 @@ export const QZ_SECURITY_ENDPOINTS = {
   sign: `${API_BASE}/printing/qz/sign`,
 } as const;
 
+/** Nombre que QZ Tray busca en su carpeta de instalación para confiar en el sitio. */
+export const QZ_OVERRIDE_FILENAME = "override.crt";
+
+/**
+ * Devuelve el PEM limpio solo si es un certificado público (un único bloque
+ * CERTIFICATE y nada más). Cualquier otra cosa devuelve `null`, para no
+ * ofrecer jamás una descarga con material privado aunque el backend se
+ * configure mal.
+ */
+export function publicCertificatePem(text: string | null | undefined): string | null {
+  const pem = (text ?? "").trim();
+  if (!pem) return null;
+  if (/PRIVATE KEY/i.test(pem)) return null;
+  const blocks = pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+  if (!blocks || blocks.length !== 1 || pem !== blocks[0]) return null;
+  return `${pem}\n`;
+}
+
+/**
+ * Descarga el certificado público de Frig como `override.crt`, el archivo que
+ * cada PC copia en la carpeta de QZ Tray para que deje de pedir permiso.
+ */
+export async function downloadQzOverrideCertificate(): Promise<void> {
+  if (typeof window === "undefined") {
+    throw new Error("La descarga del certificado solo funciona en el navegador.");
+  }
+  const response = await fetch(QZ_SECURITY_ENDPOINTS.certificate, { credentials: "include" });
+  if (!response.ok) {
+    throw new Error(`No se pudo obtener el certificado (HTTP ${response.status}).`);
+  }
+  const pem = publicCertificatePem(await response.text());
+  if (!pem) {
+    throw new Error("El servidor no devolvió un certificado válido.");
+  }
+  const url = URL.createObjectURL(new Blob([pem], { type: "application/x-x509-ca-cert" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = QZ_OVERRIDE_FILENAME;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Firefox cancela la descarga si se revoca en el mismo tick.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 async function loadQz(): Promise<Qz> {
   if (typeof window === "undefined") {
     throw new Error("QZ Tray solo está disponible en el navegador.");
