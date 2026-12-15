@@ -175,6 +175,8 @@ interface ProductFormProps {
   initialTab?: FormTab;
   /** Tipo inicial en altas nuevas (p. ej. RAW_MATERIAL al crear desde Materias primas). */
   initialProductType?: string;
+  /** Código de barras precargado en altas nuevas (p. ej. desde un escaneo no encontrado en el POS). */
+  initialCode?: string;
   onClose: () => void;
   onSubmit: (payload: ProductPayload, id?: number) => Promise<YggdraProduct>;
   extraActions?: {
@@ -266,10 +268,10 @@ function groupProductWarehousesByWarehouse(items: WarehouseProduct[]): Warehouse
   });
 }
 
-function buildInitialForm(product?: YggdraProductDetail, defaultProductType?: string) {
+function buildInitialForm(product?: YggdraProductDetail, defaultProductType?: string, initialCode?: string) {
   return {
     name: product?.name ?? "",
-    code: product?.code ?? "",
+    code: product?.code ?? initialCode ?? "",
     description: product?.description ?? "",
     price: numToStr(product?.sale_price ?? product?.price),
     costPrice: numToStr(product?.cost_price),
@@ -518,6 +520,7 @@ export function ProductForm({
   productId,
   initialTab,
   initialProductType,
+  initialCode,
   onClose,
   onSubmit,
   extraActions,
@@ -597,7 +600,7 @@ export function ProductForm({
     sodiumMg: string;
     densityGPerMl: string;
     gramsPerUnit: string;
-  }>(buildInitialForm(product, defaultType));
+  }>(buildInitialForm(product, defaultType, initialCode));
 
   // Al abrir en edición el producto se carga asíncronamente (productId); al
   // llegar el detalle, o si cambia el producto recibido por prop, reseteamos
@@ -609,7 +612,7 @@ export function ProductForm({
   const supplierSyncKeyRef = useRef<string | null>(null);
   const [supplierLabel, setSupplierLabel] = useState("");
   useEffect(() => {
-    setForm(buildInitialForm(effectiveProduct, defaultType));
+    setForm(buildInitialForm(effectiveProduct, defaultType, initialCode));
     setSupplierLabel("");
     supplierSyncKeyRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
