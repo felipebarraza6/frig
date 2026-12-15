@@ -130,7 +130,7 @@ export const HELP_GUIDES: HelpGuide[] = [
         heading: "Roles habituales",
         body: [
           "OWNER: contrata plan, gestiona sucursal y equipo.",
-          "ADMIN_LOCAL: opera y configura módulos, sin cancelar suscripción de plataforma.",
+          "ADMIN_LOCAL: opera todo como el dueño (ventas, caja, inventario, equipo), sin cambiar datos, módulos ni plan de la sucursal.",
           "CAJERO: POS, caja y cobros. GARZÓN: mesas y pedidos. COCINERO: KDS.",
         ],
       },
