@@ -49,6 +49,7 @@ import { AssignDriverControl } from "@/components/sales/assign-driver-control";
 import { fetchDiscountUsages } from "@/lib/api/discounts";
 import { useToast } from "@/lib/store/toast";
 import type { YggdraSchemas } from "@/lib/api/types";
+import { ThermalReprintMenuItems } from "@/components/sales/thermal-reprint-menu-items";
 import { AnimatePresence, m } from "framer-motion";
 
 const OrderPayModal = dynamic(
@@ -554,6 +555,11 @@ function OrderListRow({
                       }}
                       disabled={isDownloading}
                     />
+                    <ThermalReprintMenuItems
+                      order={order}
+                      disabled={isDownloading}
+                      onDone={() => setMenuOpen(false)}
+                    />
                     {order.payment_status === "PAID" && (
                       <>
                         <ActionMenuItem
@@ -810,6 +816,11 @@ function OrderCard({
                         }}
                         disabled={isDownloading}
                       />
+                      <ThermalReprintMenuItems
+                        order={order}
+                        disabled={isDownloading}
+                        onDone={() => setMenuOpen(false)}
+                      />
                     </>
                   )}
                   {canRegisterPayment(order) ||
@@ -935,6 +946,11 @@ function OrderCard({
                     setMenuOpen(false);
                   }}
                   disabled={isDownloading}
+                />
+                <ThermalReprintMenuItems
+                  order={order}
+                  disabled={isDownloading}
+                  onDone={() => setMenuOpen(false)}
                 />
                 {order.payment_status === "PAID" && (
                   <>
