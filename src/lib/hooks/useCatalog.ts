@@ -1,9 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api/client";
 import { fetchAllPages } from "@/lib/api/pagination";
 import { attachForSaleImages, toPosProduct, type PosProduct, type YggdraCategory } from "@/lib/api/types";
 import type { ProductForSale } from "@/lib/api/products";
-import type { YggdraPaginatedProduct } from "@/lib/api/types";
+import type { YggdraProduct } from "@/lib/api/types";
 import { fetchProductModifierGroups, type ProductModifierGroup } from "@/lib/api/modifier-groups";
 import { useCurrentBranch } from "@/lib/store/session";
 import {
@@ -34,12 +33,12 @@ export function useProducts(enabled = true) {
     queryKey: [...PRODUCT_KEYS.all, "sale", branchId],
     queryFn: async () => {
       const [data, forSale] = await Promise.all([
-        apiFetch<YggdraPaginatedProduct>(
-          "/inventory/products/?is_for_sale=true&is_active=true&page_size=1000",
+        fetchAllPages<YggdraProduct>(
+          "/inventory/products/?is_for_sale=true&is_active=true&page_size=200",
         ),
         fetchAllPages<ProductForSale>("/inventory/products/for-sale/?ordering=name"),
       ]);
-      return attachForSaleImages((data.results ?? []).map(toPosProduct), forSale);
+      return attachForSaleImages(data.map(toPosProduct), forSale);
     },
     staleTime: 60_000,
     enabled,
