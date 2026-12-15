@@ -102,6 +102,7 @@ import {
   type ProductModifierGroupWriteRequest,
 } from "@/lib/api/modifier-groups";
 import { useBranchProductTypes } from "@/lib/hooks/useBranchProductTypes";
+import { normalizeProductCode } from "@/lib/products/code";
 
 import {
   useIsNutritionEnabled,
@@ -1379,7 +1380,7 @@ export function ProductForm({
     try {
       const payload: ProductPayload = {
         name: form.name.trim(),
-        code: form.code || null,
+        code: normalizeProductCode(form.code) || null,
         description: form.description || null,
         price: form.price ? Number(form.price) : undefined,
         sale_price: form.price ? Number(form.price) : undefined,
