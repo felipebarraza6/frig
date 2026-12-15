@@ -78,7 +78,6 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcutGroup[] = [
       { keys: ["↑", "↓"], description: "Moverse entre resultados" },
       { keys: ["Enter"], description: "Abrir la pantalla o ejecutar la acción" },
       { keys: ["mod", "1–5"], description: "Abrir directo uno de los primeros cinco resultados" },
-      { keys: ["Inicio", "Fin"], description: "Ir al primer o al último resultado" },
     ],
   },
   {
