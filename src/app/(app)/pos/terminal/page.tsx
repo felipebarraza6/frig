@@ -2911,6 +2911,7 @@ export default function PosPage() {
           order={postSaleOrder}
           items={postSaleItems}
           branchName={branch?.business_name}
+          stationId={activeStationId}
           onClose={handleClosePostSale}
         />
       )}
