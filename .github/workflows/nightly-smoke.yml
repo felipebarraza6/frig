@@ -14,7 +14,10 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     steps:
+      # Los tests salen de `production`, que es lo que está publicado.
       - uses: actions/checkout@v4
+        with:
+          ref: production
 
       - uses: actions/setup-node@v4
         with:
