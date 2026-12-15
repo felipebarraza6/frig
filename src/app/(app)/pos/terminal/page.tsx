@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -52,6 +52,7 @@ import {
 } from "@/lib/hooks/useCatalog";
 import { useBranchRecipeMaps } from "@/lib/hooks/useBranchRecipeMaps";
 import { fetchCombo } from "@/lib/api/combos";
+import { findExactCodeMatch, matchesPosProductQuery } from "@/lib/pos/product-search";
 import {
   fetchPublicCatalogs,
   fetchPublicMenuBySlug,
@@ -62,6 +63,7 @@ import { fetchAllOrderResults, fetchOrder, cancelOrder, deliverOrder, createOrde
 import { searchCustomers, createCustomer } from "@/lib/api/customers";
 
 import { useDownloadFile } from "@/lib/hooks/useDownloadFile";
+import { readThermalPdfFormat, thermalDownloadSuffix, withThermalFilename } from "@/lib/pdf-format";
 import { fetchPaymentMethods } from "@/lib/api/payments";
 import {
   getCurrentCashRegister,
@@ -419,9 +421,12 @@ export default function PosPage() {
   const { download: downloadFile, isLoading: isDownloadingTicket } = useDownloadFile();
 
   async function handleDownloadTicket(order: Order) {
-    await downloadFile(() => downloadOrderTicketPdf(order.id), {
-      filename: `comanda_${order.order_number ?? order.id.slice(0, 8)}.pdf`,
-    });
+    const format = readThermalPdfFormat(branch?.id);
+    const fallback = `comanda_${order.order_number ?? order.id.slice(0, 8)}${thermalDownloadSuffix(format)}.pdf`;
+    await downloadFile(async () => {
+      const file = await downloadOrderTicketPdf(order.id, format);
+      return { ...file, filename: withThermalFilename(file.filename, format, fallback) };
+    }, { filename: fallback });
   }
 
   const addItem = useCartStore((s) => s.addItem);
@@ -711,14 +716,13 @@ export default function PosPage() {
 
   const baseFiltered = useMemo(() => {
     if (!products) return [];
-    const q = deferredQuery.trim().toLowerCase();
     return products.filter((p) => {
       const productType = p.product_type?.toUpperCase();
       if (productType && allowedProductTypes.size > 0 && !allowedProductTypes.has(productType)) {
         return false;
       }
       if (allowedProductIds && !allowedProductIds.has(p.id)) return false;
-      if (q && !p.name.toLowerCase().includes(q)) return false;
+      if (!matchesPosProductQuery(p, deferredQuery)) return false;
       return true;
     });
   }, [products, deferredQuery, allowedProductIds, allowedProductTypes]);
@@ -760,6 +764,27 @@ export default function PosPage() {
       }
     },
     [productModifierGroups, addItem],
+  );
+
+  const handleCatalogSearchKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (e.key !== "Enter") return;
+      const candidates = (products ?? []).filter((p) => {
+        const productType = p.product_type?.toUpperCase();
+        if (productType && allowedProductTypes.size > 0 && !allowedProductTypes.has(productType)) {
+          return false;
+        }
+        if (allowedProductIds && !allowedProductIds.has(p.id)) return false;
+        return true;
+      });
+      const match = findExactCodeMatch(candidates, e.currentTarget.value);
+      if (match) {
+        e.preventDefault();
+        handleAddProduct(match);
+        setQuery("");
+      }
+    },
+    [products, allowedProductTypes, allowedProductIds, handleAddProduct],
   );
 
   function handleConfirmModifiers(modifiers: CartItemModifier[]) {
@@ -1214,6 +1239,7 @@ export default function PosPage() {
                 id="pos-catalog-search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleCatalogSearchKeyDown}
                 onFocus={(e) => e.currentTarget.select()}
                 placeholder="Buscar producto…"
                 className="h-9 w-full rounded-lg border-border/60 bg-background pl-8 text-xs"
@@ -1402,6 +1428,7 @@ export default function PosPage() {
                       id="pos-catalog-search-mobile"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={handleCatalogSearchKeyDown}
                       onFocus={(e) => e.currentTarget.select()}
                       placeholder="Buscar producto…"
                       className="h-9 w-full rounded-lg border-border/60 bg-background pl-8 text-base"
