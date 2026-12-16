@@ -2,7 +2,7 @@ name: CI failure issue
 
 on:
   workflow_run:
-    workflows: ["CI", "Deploy FRIG web a FTP", "Nightly smoke"]
+    workflows: ["CI", "Deploy FRIG web", "Nightly smoke", "Ramas sin publicar"]
     types: [completed]
 
 permissions:

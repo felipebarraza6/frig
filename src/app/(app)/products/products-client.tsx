@@ -300,7 +300,10 @@ export function ProductsClient() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
-  const [creating, setCreating] = useState(false);
+  const newCodeParam = useSearchParams().get("new_code");
+  // /products?new_code=XXX abre el alta con el código precargado (desde el POS).
+  const [creating, setCreating] = useState(Boolean(newCodeParam));
+  const [creatingCode] = useState(newCodeParam ?? undefined);
   // Para editar se carga el detalle completo: el listado no trae
   // is_public ni nutrición y re-guardar desde ahí borra esos datos.
   const searchParams = useSearchParams();
@@ -836,7 +839,16 @@ export function ProductsClient() {
         <ProductForm
           key="create"
           initialProductType={productTypes.length === 1 ? productTypes[0] : undefined}
-          onClose={() => setCreating(false)}
+          initialCode={creatingCode}
+          onClose={() => {
+            setCreating(false);
+            if (newCodeParam) {
+              const next = new URLSearchParams(searchParams.toString());
+              next.delete("new_code");
+              const query = next.toString();
+              router.replace("/products" + (query ? "?" + query : ""), { scroll: false });
+            }
+          }}
           onSubmit={onSubmit}
         />
       )}

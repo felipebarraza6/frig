@@ -38,9 +38,6 @@ import {
   fetchSupplierProducts,
   createPurchaseOrder,
   cancelPurchaseOrder,
-  markPurchaseOrderCompleted,
-  updatePurchaseOrderReceivedQuantities,
-  receivePurchaseOrderItem,
   fetchPurchaseOrderPaymentSummary,
   downloadPurchaseOrderVoucher,
   updatePurchaseOrder,
@@ -53,7 +50,7 @@ import {
 } from "@/lib/api/suppliers";
 import { useCurrentBranch } from "@/lib/store/session";
 import { useToast } from "@/lib/store/toast";
-import { createInventoryMovement } from "@/lib/api/inventory";
+import { receivePurchaseOrder, type ReceiveRow } from "@/lib/api/purchase-order-receive";
 import { isPositiveAmount, isDateRangeValid } from "@/lib/validation";
 import { formatCLP } from "@/lib/utils";
 import { useDownloadFile, exportFilename } from "@/lib/hooks/useDownloadFile";
@@ -191,15 +188,6 @@ interface EditFormState {
 }
 
 /** Fila del formulario de recepción: `delta` es lo que llega en esta recepción. */
-interface ReceiveRow {
-  id: number;
-  supplier_product: number | null;
-  name: string;
-  ordered: number;
-  received: number;
-  delta: string;
-}
-
 function emptyEditForm(): EditFormState {
   return {
     supplier: "",
@@ -584,90 +572,18 @@ export default function PurchaseOrdersPage() {
   });
 
   const receive = useMutation({
-    // Recibir = registrar cantidades (totales por ítem) → cargar inventario por
-    // la diferencia recibida ahora → cerrar la orden si quedó todo recibido.
-    //
-    // Sin transiciones de estado por PATCH: el backend solo permite editar
-    // órdenes en DRAFT (incluso solo el status), así que encadenar
-    // DRAFT→SENT→CONFIRMED fallaba con "Solo se pueden editar órdenes en
-    // estado Borrador" para usuarios no administradores. update_received_quantities
-    // no valida estado y sirve desde DRAFT/SENT/CONFIRMED/PARTIAL_RECEIVED.
-    //
-    // El backend NO carga stock al recibir (verificado en código): la entrada
-    // a bodega se registra acá como movimiento IN/PURCHASE por cada ítem, con
-    // referencia a la OC — eso habilita auditar lo comprado vs recibido vs
-    // cargado a inventario. El cierre a RECEIVED usa mark_completed
-    // (CONFIRMED/PARTIAL_RECEIVED) o receive del ítem (DRAFT/SENT).
-    // El pago se hace aparte, desde el módulo Pagos.
-    mutationFn: async ({ order, rows }: { order: PurchaseOrderList; rows: ReceiveRow[] }) => {
-      const warnings: string[] = [];
-      const updates: Record<string, number> = {};
-      const deltas: { row: ReceiveRow; delta: number }[] = [];
-
-      for (const row of rows) {
-        const maxDelta = Math.max(0, row.ordered - row.received);
-        const delta = Math.min(Math.max(0, Math.floor(Number(row.delta) || 0)), maxDelta);
-        if (delta <= 0) continue;
-        updates[String(row.id)] = row.received + delta;
-        deltas.push({ row, delta });
-      }
-      if (Object.keys(updates).length === 0) {
-        throw new Error("Ingresa al menos una cantidad mayor que 0.");
-      }
-
-      // 1) Cantidades recibidas en la OC (totales por ítem).
-      let result = await updatePurchaseOrderReceivedQuantities(order.id, updates);
-
-      // 2) Entrada a bodega por la diferencia recibida ahora (best-effort:
-      //    un ítem sin producto de inventario asociado no bloquea la recepción).
-      for (const { row, delta } of deltas) {
-        const productId = row.supplier_product !== null
-          ? receiveProductBySupplierProduct.get(row.supplier_product)
-          : null;
-        if (!productId) {
-          warnings.push(row.name);
-          continue;
-        }
-        try {
-          await createInventoryMovement({
-            product: productId,
-            movement_type: "IN",
-            source_type: "PURCHASE",
-            quantity: delta,
-            reference_id: order.id,
-            reference_type: "PurchaseOrder",
-            notes: `Recepción OC ${order.order_number}`,
-          });
-        } catch {
-          warnings.push(row.name);
-        }
-      }
-
-      // 3) Cierre a RECEIVED si ya no queda nada pendiente.
-      const allReceived = result.items.every(
-        (it) => Number(it.quantity_received ?? 0) >= Number(it.quantity_ordered),
-      );
-      if (allReceived && result.status !== "RECEIVED" && result.status !== "COMPLETED") {
-        if (result.status === "CONFIRMED" || result.status === "PARTIAL_RECEIVED") {
-          result = await markPurchaseOrderCompleted(order.id);
-        } else {
-          const first = result.items.find((it) => Number(it.quantity_ordered) > 0);
-          if (first) {
-            await receivePurchaseOrderItem(first.id, Number(first.quantity_ordered));
-            result = await fetchPurchaseOrder(order.id);
-          }
-        }
-      }
-
-      return { order: result, warnings };
-    },
+    // La lógica vive en receivePurchaseOrder: registra cantidades (el backend
+    // carga el stock) y cierra la orden si quedó todo recibido. El pago se
+    // hace aparte, desde el módulo Pagos.
+    mutationFn: ({ order, rows }: { order: PurchaseOrderList; rows: ReceiveRow[] }) =>
+      receivePurchaseOrder(order.id, rows, receiveProductBySupplierProduct),
     onSuccess: ({ order: result, warnings }) => {
       queryClient.invalidateQueries({ queryKey: ["purchase-orders"] });
       queryClient.invalidateQueries({ queryKey: ["purchase-order"] });
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
       if (warnings.length > 0) {
         toast.warning(
-          `Recepción registrada, pero no se cargó a inventario: ${warnings.join(", ")}. Registra esas entradas manualmente en Inventario.`,
+          `Recepción registrada. Estos ítems no tienen producto de inventario vinculado y no sumaron stock: ${warnings.join(", ")}. Vincúlalos al producto o registra la entrada en Inventario.`,
           8000,
         );
       } else {

@@ -6,7 +6,7 @@ Frig es el punto de venta gastronómico de Ginnung: caja, cocina, mesas, inventa
 
 ## A quién sirve
 
-Locales de comida y grupos con varias sucursales que venden en mostrador, mesa o delivery, y el equipo que administra catálogo, caja y compras. Sitios actuales del mismo build: [frig.yggdra.cl](https://frig.yggdra.cl), intranet.macanuobowl.cl y mani.agenciapatagoniachile.com.
+Locales de comida y grupos con varias sucursales que venden en mostrador, mesa o delivery, y el equipo que administra catálogo, caja y compras. Sitios actuales del mismo build: [frig.yggdra.cl](https://frig.yggdra.cl), www.frig.yggdra.cl e intranet.macanuobowl.cl.
 
 ## Stack
 
@@ -14,7 +14,7 @@ Next.js 16 (App Router, export estático), React 19, TypeScript, Tailwind CSS 4,
 
 ## Cómo correr en local
 
-Requisito: Node 20 o superior y la API Ginnung en el puerto 8000 si vas a pegarle en local.
+Requisito: Node 24, el mismo del CI (Next 16 pide al menos 20.9), y la API Ginnung en el puerto 8000 si vas a pegarle en local.
 
 ```bash
 npm ci
@@ -54,41 +54,61 @@ No hay `.env.example` en la rama por defecto. En CI y en el deploy de producció
 | `npm run test:watch` | Vitest en watch |
 | `npm run sync-contract` | Regenera `src/lib/api/types/yggdra.d.ts` y `src/lib/api/contract-sha.ts` |
 | `npm run audit:api` | Cruza el cliente con el OpenAPI |
+| `npm run verify:chunks` | Revisa que `out/` traiga cada chunk referenciado |
 
-`scripts/post-export.mjs` escribe el `.htaccess` del hosting Apache después del export. Lo llama el build de deploy, no hace falta correrlo a mano para desarrollar.
+`scripts/post-export.mjs` escribe `out/_headers` y `out/.htaccess` después del export, y `npm run verify:chunks` revisa que el export traiga cada chunk que referencia. Los dos los llama el deploy; no hace falta correrlos para desarrollar.
 
 
-## Deploy (como está hoy)
+## Deploy
 
-| Evento | Workflow | Destino |
-|--------|----------|---------|
-| Push a `dev` | `staging.yml` | GitHub Pages del repo |
-| Push a `production`, o dispatch | `deploy.yml` | FTP a frig.yggdra.cl, intranet.macanuobowl.cl y mani.agenciapatagoniachile.com |
-| Push a `dev` y PRs | `ci.yml` | Lint, tipos, tests y build. No publica |
+`production` es lo publicado. Merge a `production` = deploy. El detalle está en [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md) y las reglas de ramas en [CONTRIBUTING.md](CONTRIBUTING.md).
+
+| Evento | Workflow | Qué hace |
+|--------|----------|----------|
+| Push a `production`, o dispatch desde `production` | `deploy.yml` | Lint, tipos, tests, build y publicación en Cloudflare Workers: frig.yggdra.cl, www.frig.yggdra.cl e intranet.macanuobowl.cl |
+| PR y push a `production` | `ci.yml` | Lint, tipos, tests y build. No publica. Se salta los PR que solo tocan Markdown o `docs/**` |
+| Push a `staging` | `staging.yml` | Export con prefijo `/frig` en GitHub Pages del repo |
+| Push a cualquier rama | `contract.yml` | Compara el `schema_sha256` de la API en producción con `src/lib/api/contract-sha.ts` |
+| Todos los días, 07:00 de Chile | `nightly-smoke.yml` | Playwright contra producción (`e2e/smoke.spec.ts`) |
+| Lunes y cada push a `production` | `unpublished-branches.yml` | Mantiene un issue con las ramas que tienen cambios sin publicar |
 | CI o deploy en rojo | `ci-failure-issue.yml` | Abre o comenta un issue |
 
-`docs/CONSUMERS.yaml` en la API registra el deploy como FTP desde la rama `production`. Los secretos y variables de FTP viven en GitHub Actions. Este documento no lista sus valores. El README anterior mencionaba la rama `master`; el workflow que está en el repo escucha `production`.
-
-
-Este PR de documentación no cambia workflows, secretos ni el destino del deploy.
+No hagas `wrangler deploy` desde tu PC: el próximo deploy lo pisa.
 
 ## Relación con la API Ginnung
 
-Auth con `Authorization: Token` y sucursal en `X-Branch-ID`. El token de sesión del navegador queda en `localStorage`.
+La sucursal activa viaja en `X-Branch-ID`. La sesión depende del dominio:
 
-Módulos que usa el inventario de consumidores: accounts, branches, recipes, inventory, sales, finance, customers, suppliers, plan-checkout, tables, promotions, shared, public-catalog, public, external-apps, analytics.
+- **Mismo sitio que la API** (frig.yggdra.cl ↔ api.yggdra.cl): cookie HttpOnly `auth_token` y `X-CSRFToken` en las escrituras. El navegador no expone la sesión a JavaScript.
+- **Otro dominio** (intranets de clientes, staging en github.io): `Authorization: Token`, con el token en `localStorage`, porque el navegador no manda la cookie entre sitios.
+
+La regla vive en `src/lib/api/auth-mode.ts`. El smoke nocturno falla si en producción la sesión queda legible en `localStorage`.
+
+Módulos de la API que usa el cliente: accounts, branches, recipes, inventory, sales, finance, customers, suppliers, plan-checkout, tables, promotions, shared, public-catalog, public, external-apps, analytics y printing (firma de QZ Tray).
 
 `npm run sync-contract` lee el freeze local (`YGGDRA_SCHEMA_YML` o `../yggdra_infra/api/schema/openapi.yaml`) o, si no está, intenta la API. Si el schema no se puede bajar, el script puede actualizar solo el sha.
 
 Id de consumidor y etiqueta de issues de backend: `front:frig`.
 
+El chequeo completo de contrato (sync de tipos y `tsc`) corre en `yggdra_infra`. Este repo solo compara el sha en `contract.yml`.
 
-El chequeo reutilizable está en [docs/CONTRACT_CHECK.md](https://github.com/felipebarraza6/yggdra_infra/blob/main/docs/CONTRACT_CHECK.md) y en `.github/workflows/contract-check.yml` de `yggdra_infra`. Corre en el runner del VPS, compara el `schema_sha256` de `https://api.yggdra.cl/api/schema/contract/` con el sha commiteado en el front, regenera tipos desde el freeze de `api/schema/openapi.yaml` y exige `tsc --noEmit`.
+## Documentación
 
-En la rama por defecto de este repo **no hay** un workflow `contract.yml` que llame ese chequeo. El inventario `docs/CONSUMERS.yaml` del backend describe el estilo de consumo de cada app.
+Índice completo en [docs/README.md](docs/README.md). Lo más usado:
+
+| Documento | Para quién |
+|-----------|------------|
+| [Uso de la app](docs/USO.md) | Equipo del local |
+| [Roles y permisos](docs/ROLES-Y-PERMISOS.md) | Dueños y administradores |
+| [Impresión térmica con QZ Tray](docs/IMPRESION-QZ.md) | Quien instala la caja |
+| [Atajos de teclado](docs/ATAJOS.md) | Todos |
+| [Accesibilidad](docs/ACCESIBILIDAD.md) | Desarrollo |
+| [Despliegue](docs/DESPLIEGUE.md) | Desarrollo |
+| [Arquitectura](docs/ARQUITECTURA.md) | Desarrollo |
 
 ## Enlaces
 
+- Índice de documentación: [docs/README.md](docs/README.md)
 - Arquitectura: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md)
 - Mapa de API del cliente: [docs/api-map.md](docs/api-map.md)
 - API Ginnung: https://github.com/felipebarraza6/yggdra_infra

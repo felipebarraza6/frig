@@ -313,7 +313,7 @@ function ClientGallery({
                 }}
                 onClick={() => onSelect(g.key)}
                 className={cn(
-                  "group relative flex w-full flex-col overflow-hidden rounded-xl border text-left outline-none transition-[border-color,box-shadow,transform] duration-300",
+                  "group relative flex w-full flex-col overflow-hidden rounded-xl border text-left outline-none focus-visible:ring-2 focus-visible:ring-ring transition-[border-color,box-shadow,transform] duration-300",
                   "border-border/70 bg-gradient-to-br from-background via-background to-muted/30",
                   "hover:-translate-y-0.5 hover:border-primary/35 hover:shadow-md",
                   "focus-visible:ring-2 focus-visible:ring-primary/40",
@@ -1465,7 +1465,7 @@ export default function SalesReportPage() {
                   setStart(next);
                   if (end < next) setEnd(next);
                 }}
-                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus:bg-muted"
+                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors hover:bg-muted focus:bg-muted"
               />
               <span className="text-xs text-muted-foreground">-</span>
               <input
@@ -1478,7 +1478,7 @@ export default function SalesReportPage() {
                   setEnd(next);
                   if (start > next) setStart(next);
                 }}
-                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus:bg-muted"
+                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors hover:bg-muted focus:bg-muted"
               />
             </div>
           </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useCallback, useRef, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -26,14 +26,17 @@ import { BrandLogo } from "@/components/brand-logo";
 import { LANDING_USE_CASES } from "@/content/landing";
 import type { LandingUseCase } from "@/content/landing";
 import type { LoginCompleteResponse } from "@/lib/types";
-import { rememberLoginSlug } from "@/lib/login-slug";
+import { forgotPasswordBody, recoverLoginSlug, rememberLoginSlug } from "@/lib/login-slug";
+import { SPONSORED_SLUGS } from "@/lib/sponsors";
 import { SponsorBadge } from "@/components/sponsor-badge";
 import {
   findDemoCredentials,
   type DemoUseCaseCredentials,
 } from "@/lib/demo-login";
 import { useApp } from "@/lib/app-context";
-import { Clock, Copy, KeyRound } from "lucide-react";
+import { useEntryTransition } from "@/lib/store/entry-transition";
+import { greetingNameFor, isFirstAccess, markWelcomeSeen } from "@/lib/entry-welcome";
+import { Clock, Copy, KeyRound, Loader2 } from "lucide-react";
 
 
 function getHomeRouteForUser(
@@ -58,73 +61,6 @@ function getHomeRouteForUser(
   return "/dashboard";
 }
 
-/* Transición de entrada: el logo de la sucursal (o Frig) antes de navegar.
-   Sin texto "Entrando…": una línea de energía da el feedback de carga. */
-function DimensionExit({
-  brandName,
-  brandLogo,
-}: {
-  brandName: string | null;
-  brandLogo: string | null;
-}) {
-  return (
-    <motion.div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0a0a0a]"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      transition={{ duration: 0.25 }}
-    >
-      <div
-        aria-hidden
-        className="absolute inset-x-0 bottom-0 h-2/3"
-        style={{
-          background:
-            "radial-gradient(120% 90% at 50% 115%, rgba(240,162,106,0.5) 0%, rgba(240,162,106,0.14) 45%, transparent 70%)",
-        }}
-      />
-      <div className="relative flex flex-col items-center gap-8">
-        {brandLogo ? (
-          <BrandLogo
-            src={brandLogo}
-            alt={brandName ?? "Logo"}
-            name={brandName}
-            containerClassName="h-24 w-24 rounded-2xl"
-            className="h-24 w-24 rounded-2xl object-contain"
-          />
-        ) : (
-          <>
-            {!brandName && (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/brand/frig-symbol.png`}
-                  alt=""
-                  className="h-16 w-auto"
-                  style={{ filter: "drop-shadow(0 0 16px rgba(238,158,112,0.5))" }}
-                />
-              </>
-            )}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`${process.env.NEXT_PUBLIC_BASE_PATH || ""}/brand/frig-wordmark.png`}
-              alt="Frig"
-              className="frig-dimension-loop relative h-16 w-auto sm:h-24"
-            />
-          </>
-        )}
-        {/* Línea de energía: feedback de carga sin texto */}
-        <div className="h-0.5 w-40 overflow-hidden rounded-full bg-white/10">
-          <motion.div
-            className="h-full w-1/3 rounded-full bg-[#c67d52]"
-            animate={{ x: ["-100%", "300%"] }}
-            transition={{ duration: 1.1, repeat: Infinity, ease: "easeInOut" }}
-          />
-        </div>
-      </div>
-    </motion.div>
-  );
-}
-
 export default function LoginPage() {
   const router = useRouter();
   const { checkoutGroup } = useApp();
@@ -144,23 +80,11 @@ export default function LoginPage() {
     return notice;
   });
   const [loading, setLoading] = useState(false);
-  // Animación de éxito (estrella pixel + monedas) antes de navegar.
-  const [success, setSuccess] = useState(false);
   // Remonta el mensaje de error para re-disparar el shake en cada intento.
   const [errorKey, setErrorKey] = useState(0);
-
-  function celebrateThen(callback: () => void) {
-    setSuccess(true);
-    // Navegar pronto (el overlay sigue hasta el desmonte). La red de
-    // seguridad es tardía a propósito: un 4s en conexiones lentas forzaba
-    // una recarga dura a mitad de carga (doble render y parpadeo).
-    window.setTimeout(callback, 700);
-    window.setTimeout(() => {
-      if (window.location.pathname === "/login") {
-        window.location.href = window.location.origin + "/dashboard";
-      }
-    }, 8000);
-  }
+  const beginEntry = useEntryTransition((s) => s.begin);
+  const arriveEntry = useEntryTransition((s) => s.arrive);
+  const finishEntry = useEntryTransition((s) => s.finish);
 
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotError, setForgotError] = useState<string | null>(null);
@@ -183,10 +107,19 @@ export default function LoginPage() {
   // (by-host) o según ?branch=<slug>. Sin branding (p. ej. localhost) se
   // mantiene la marca FRIG por defecto.
   const [brandTheme, setBrandTheme] = useState<BranchThemeConfig | null>(null);
+  // Ref para leer la marca dentro de completeLogin sin cambiar su identidad
+  // (el efecto del magic-link depende de completeLogin y no debe repetirse).
+  const brandThemeRef = useRef<BranchThemeConfig | null>(null);
+  useEffect(() => {
+    brandThemeRef.current = brandTheme;
+  }, [brandTheme]);
   // Demo activa según ?branch=<slug> (catálogo local: nombre/color del banner).
   const [loginSlug] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("branch");
+    return recoverLoginSlug(
+      new URLSearchParams(window.location.search).get("branch"),
+      Object.keys(SPONSORED_SLUGS),
+    );
   });
   const [demoCase] = useState<LandingUseCase | null>(() => {
     if (!loginSlug) return null;
@@ -224,7 +157,10 @@ export default function LoginPage() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const slug = new URLSearchParams(window.location.search).get("branch");
+      const slug = recoverLoginSlug(
+        new URLSearchParams(window.location.search).get("branch"),
+        Object.keys(SPONSORED_SLUGS),
+      );
       // Persistir slug para que 401/logout vuelvan a /login/<slug> (marca).
       if (slug) rememberLoginSlug(slug);
       let theme = slug
@@ -290,6 +226,7 @@ export default function LoginPage() {
       const res = await loginComplete({ email, password });
       await completeLogin(res);
     } catch (err) {
+      finishEntry();
       setError(err instanceof Error ? err.message : "Error al iniciar sesión");
       setErrorKey((k) => k + 1);
     } finally {
@@ -301,12 +238,18 @@ export default function LoginPage() {
    * Flujo común tras obtener un payload de sesión (login con clave o canje
    * del magic-link de contratación): persistir token, cargar config/tema de
    * la sucursal y navegar al home que corresponda al rol.
+   *
+   * La capa de ingreso (EntryTransition) sube apenas la API acepta y cubre
+   * todo el resto: config y tema en paralelo, escritura del store (que
+   * remonta el árbol bajo el provider de queries) y la navegación. Antes la
+   * animación vivía en el estado de esta página y ese remonte la borraba:
+   * el usuario veía el login vacío hasta que la ruta nueva cargaba.
    */
   const completeLogin = useCallback(
     async (res: LoginCompleteResponse) => {
+      const brand = brandThemeRef.current;
+      beginEntry({ name: brand?.app_name ?? null, logo: brand?.logo ?? null });
       saveSession(res.token);
-      // Organizaciones que el usuario posee: alimentan el guard de /organization.
-      setOwnedOrganizations(res.owned_organizations ?? null);
       // Sesión demo: guardar expiración (1h) para avisos/cuenta regresiva.
       if (res.demo_expires_at) {
         window.localStorage.setItem("frig.demo_expires_at", res.demo_expires_at);
@@ -319,34 +262,64 @@ export default function LoginPage() {
       // Sucursal guardada de otra sesión/demo → fuera antes de cualquier request
       // (el X-Branch-ID se lee de localStorage en cada apiFetch).
       reconcileStoredBranch(res.user, res.branches, target);
+
+      // Super admin: black puro, sin tema de ninguna sucursal/org.
+      const skipTheme = res.user.is_superuser || res.user.type_user === "ADM";
+      let home = "/dashboard";
+      let applied = false;
       if (target) {
         try {
-          const config = await fetchFrontendConfig(Number(target));
+          const [config, branchTheme] = await Promise.all([
+            fetchFrontendConfig(Number(target)),
+            skipTheme
+              ? Promise.resolve(null)
+              : fetchBranchTheme(target).catch(() => null), // tema no crítico
+          ]);
+          // Organizaciones que el usuario posee: alimentan el guard de /organization.
+          setOwnedOrganizations(res.owned_organizations ?? null);
           setFrontendConfig(config, target);
-          // Super admin: black puro, sin tema de ninguna sucursal/org.
-          if (!(res.user.is_superuser || res.user.type_user === "ADM")) {
-            try {
-              const branchTheme = await fetchBranchTheme(target);
-              if (branchTheme) {
-                setTheme(branchTheme);
-                applyThemeConfig(branchTheme);
-              }
-            } catch {
-              // tema no crítico
-            }
+          if (branchTheme) {
+            setTheme(branchTheme);
+            applyThemeConfig(branchTheme);
           }
-          celebrateThen(() =>
-            router.replace(getHomeRouteForUser(config.user, config.dashboard)),
-          );
-          return;
+          home = getHomeRouteForUser(config.user, config.dashboard);
+          applied = true;
         } catch {
           // Falló frontend-config: el layout reactivará la sucursal por defecto.
         }
       }
-      setSession(res.user, res.branches, res.permissions ?? null);
-      celebrateThen(() => router.replace("/dashboard"));
+      if (!applied) {
+        setOwnedOrganizations(res.owned_organizations ?? null);
+        setSession(res.user, res.branches, res.permissions ?? null);
+      }
+
+      const firstAccess = isFirstAccess({
+        userId: res.user.id,
+        firstLoginFromApi: res.first_login,
+        mustSetPassword: res.must_set_password,
+      });
+      markWelcomeSeen(res.user.id);
+      arriveEntry({ greetingName: greetingNameFor(res.user), firstAccess });
+      router.replace(home);
+
+      // Red de seguridad tardía a propósito: si la navegación SPA no salió
+      // (chunk caído, etc.), recarga dura al destino.
+      window.setTimeout(() => {
+        if (window.location.pathname.includes("/login")) {
+          window.location.href =
+            window.location.origin + (process.env.NEXT_PUBLIC_BASE_PATH || "") + home;
+        }
+      }, 8000);
     },
-    [router, setFrontendConfig, setSession, setOwnedOrganizations, setTheme],
+    [
+      router,
+      setFrontendConfig,
+      setSession,
+      setOwnedOrganizations,
+      setTheme,
+      beginEntry,
+      arriveEntry,
+    ],
   );
 
   // Canje del magic-link de contratación: /login/<slug>?token=… llega aquí
@@ -360,6 +333,9 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!magicToken) return;
+    // Remonte durante el ingreso (cambia la clave del provider de queries):
+    // el canje ya se hizo, no repetirlo con un token ya usado.
+    if (useEntryTransition.getState().phase !== "idle") return;
     let cancelled = false;
     (async () => {
       setLoading(true);
@@ -394,7 +370,14 @@ export default function LoginPage() {
     try {
       // Respuesta genérica del backend (anti-enumeración): el mensaje es el
       // mismo exista o no el email.
-      await forgotPassword({ email: forgotEmail });
+      await forgotPassword(
+        forgotPasswordBody(
+          forgotEmail,
+          loginSlug,
+          Object.keys(SPONSORED_SLUGS),
+          brandTheme?.branch_id,
+        ),
+      );
       setForgotSent(true);
     } catch (err) {
       setForgotError(
@@ -431,6 +414,7 @@ export default function LoginPage() {
         await completeLogin(magicLoginResult);
       }
     } catch (err) {
+      finishEntry();
       setSetPasswordError(
         err instanceof Error ? err.message : "No se pudo definir la contraseña.",
       );
@@ -647,8 +631,15 @@ export default function LoginPage() {
                   <p className="font-medium">Revisa tu correo</p>
                   <p className="mt-1 opacity-90">
                     Si el email existe en nuestro sistema, recibirás un enlace
-                    para recuperar tu contraseña (válido por 24 horas).
+                    para recuperar tu contraseña (válido por 24 horas). Si tu
+                    sucursal tiene un portal propio, el correo te lleva al
+                    enlace correcto.
                   </p>
+                  {loginSlug ? (
+                    <p className="mt-2 opacity-90">
+                      Portal de esta sucursal: {`/login/${loginSlug}`}
+                    </p>
+                  ) : null}
                 </div>
                 <Button type="button" size="lg" className="bg-primary text-primary-foreground hover:bg-primary/90 mt-2 rounded-lg text-white" onClick={backToLogin}>
                   Volver al inicio de sesión
@@ -742,7 +733,14 @@ export default function LoginPage() {
                 onClick={firePulse}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 mt-2 rounded-lg text-white active:scale-[0.97] transition-transform"
               >
-                {loading ? "Ingresando…" : "Ingresar"}
+                {loading ? (
+                  <span className="inline-flex items-center gap-2" role="status" aria-live="polite">
+                    <Loader2 aria-hidden className="h-4 w-4 animate-spin motion-reduce:animate-none" />
+                    Verificando tus datos…
+                  </span>
+                ) : (
+                  "Ingresar"
+                )}
               </Button>
 
               <div className="mt-3 text-center">
@@ -793,12 +791,6 @@ export default function LoginPage() {
           </AnimatePresence>
         </motion.div>
 
-        {success && (
-          <DimensionExit
-            brandName={brandTheme?.app_name ?? null}
-            brandLogo={brandTheme?.logo ?? null}
-          />
-        )}
       </section>
 
       {/* Pulso de energía al ingresar */}

@@ -1,20 +1,18 @@
 "use client";
 
-import { Children, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { m, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard,
-  LogOut,
   Search,
   PanelLeftClose,
   PanelLeft,
   Pin,
   PinOff,
   User as UserIcon,
-  CreditCard,
   LifeBuoy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -23,31 +21,26 @@ import {
   useCurrentBranch,
   useIsCashier,
   useIsWaiter,
-  useIsCook,
   useIsModuleEnabledFromConfig,
-  useCashierAllowedPaths,
-  useWaiterAllowedPaths,
-  useCookAllowedPaths,
 } from "@/lib/store/session";
 import { useIsSuperAdmin } from "@/lib/store/session";
-import { useCanManageCustomers } from "@/lib/store/session";
 import { useFrigMenu } from "@/lib/hooks/useFrigMenu";
+import { useVisibleMenuGroups } from "@/lib/hooks/useVisibleMenuGroups";
 import { useLiveRefetchInterval } from "@/lib/hooks/useLiveRefetchInterval";
-import { useSubscriptionLock } from "@/lib/hooks/useSubscriptionLock";
 import { HeroPlexus } from "@/components/landing/hero-plexus";
 import { useNavFavorites } from "@/lib/store/nav-favorites";
 import { useSidebarStore } from "@/lib/store/sidebar";
-import { filterNavItemsByRole, type NavRoleFilter } from "@/lib/nav-access";
-import { logout } from "@/lib/api/auth";
-import { logoutLocal } from "@/lib/logout-local";
-import { loginRedirectUrl } from "@/lib/login-slug";
 import { fetchKitchenTickets } from "@/lib/api/kitchen";
 import { BrandLogo } from "@/components/brand-logo";
 import { SponsorBadge } from "@/components/sponsor-badge";
 import { resolveActiveLoginSlug } from "@/lib/sponsors";
 import { useProductBrand } from "@/lib/product-name";
 import { BranchSwitcher } from "@/components/branch-switcher";
-import { CommandPalette, type CommandPaletteItem } from "@/components/command-palette/command-palette";
+import { menuGroupsToPaletteItems } from "@/components/command-palette/palette-items";
+import { useCommandPaletteStore } from "@/lib/store/command-palette";
+import { modKeyLabel } from "@/lib/keyboard";
+
+const noopSubscribe = () => () => {};
 
 interface NavItem {
   href: string;
@@ -65,13 +58,14 @@ interface AppSidebarProps {
 export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: AppSidebarProps) {
   const pathname = usePathname();
   const _router = useRouter();
-  const queryClient = useQueryClient();
   const storeExpanded = useSidebarStore((s) => s.expanded);
   const toggleExpanded = useSidebarStore((s) => s.toggle);
   const expanded = forceExpanded ?? storeExpanded;
   const hovering = useSidebarStore((s) => s.hovering);
   const setHovering = useSidebarStore((s) => s.setHovering);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const openPalette = useCommandPaletteStore((s) => s.openPalette);
+  // ⌘ en Mac, Ctrl en el resto. En el servidor se asume ⌘ para no desalinear el HTML.
+  const modKey = useSyncExternalStore(noopSubscribe, () => modKeyLabel(), () => "⌘");
 
   const handleToggle = () => {
     // Al colapsar con el pointer sobre el sidebar hay que limpiar el hover:
@@ -98,77 +92,11 @@ export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: App
   const menuGroups = useFrigMenu();
   const isCashier = useIsCashier();
   const isWaiter = useIsWaiter();
-  const isCook = useIsCook();
   const isSuperAdmin = useIsSuperAdmin();
-  const { locked: subscriptionLocked } = useSubscriptionLock();
   const { name: appName, logo: brandLogo } = useProductBrand();
   const { favorites, toggleFavorite, isFavorite } = useNavFavorites();
 
-  const cashierAllowedPaths = useCashierAllowedPaths();
-  const waiterAllowedPaths = useWaiterAllowedPaths();
-  const cookAllowedPaths = useCookAllowedPaths();
-  const canManageCrm = useCanManageCustomers();
-
-  const roleFilter: NavRoleFilter = useMemo(
-    () => ({
-      isCashier,
-      isWaiter,
-      isCook,
-      canManageCrm,
-      cashierAllowedPaths,
-      waiterAllowedPaths,
-      cookAllowedPaths,
-    }),
-    [
-      isCashier,
-      isWaiter,
-      isCook,
-      canManageCrm,
-      cashierAllowedPaths,
-      waiterAllowedPaths,
-      cookAllowedPaths,
-    ],
-  );
-
-  const visibleMenuGroups = useMemo(() => {
-    if (subscriptionLocked) {
-      return [
-        {
-          title: "Suscripción",
-          icon: CreditCard,
-          items: [
-            {
-              href: "/profile",
-              label: "Suscripción",
-              icon: CreditCard,
-              module: null,
-              description: "Activa el plan de la sucursal",
-            },
-            {
-              href: "/help",
-              label: "Documentación",
-              icon: LifeBuoy,
-              module: null,
-              description: "Guías y contrato API",
-            },
-            {
-              href: "/support",
-              label: "Soporte",
-              icon: LifeBuoy,
-              module: null,
-              description: "Casos, dudas e ideas al equipo",
-            },
-          ],
-        },
-      ];
-    }
-    return menuGroups
-      .map((group) => ({
-        ...group,
-        items: filterNavItemsByRole(group.items, roleFilter),
-      }))
-      .filter((group) => group.items.length > 0);
-  }, [menuGroups, roleFilter, subscriptionLocked]);
+  const visibleMenuGroups = useVisibleMenuGroups();
 
   const isProductionEnabled = useIsModuleEnabledFromConfig("production");
   const frontendConfigBranchId = useSessionStore((s) => s.frontendConfigBranchId);
@@ -190,44 +118,8 @@ export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: App
     return { readyCount };
   }, [kitchenTickets]);
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await logout();
-    } catch {
-      // ignora errores de red en logout
-    }
-    await logoutLocal(queryClient);
-    window.location.assign(loginRedirectUrl(window.location.origin));
-  }, [queryClient]);
-
-  const allItems = useMemo<CommandPaletteItem[]>(() => {
-    const ops = visibleMenuGroups.flatMap((g) =>
-      g.title.toLowerCase() === "operaciones"
-        ? g.items.map((i) => ({
-            href: i.href,
-            label: i.label,
-            group: "Operaciones" as const,
-            icon: i.icon,
-            description: i.description,
-          }))
-        : [],
-    );
-    const admin = visibleMenuGroups
-      .filter((g) => g.title.toLowerCase() !== "operaciones")
-      .flatMap((g) =>
-        g.items.map((i) => ({
-          href: i.href,
-          label: i.label,
-          group: g.title,
-          icon: i.icon,
-          description: i.description,
-        })),
-      );
-    const actions: CommandPaletteItem[] = [
-      { href: "", label: "Cerrar sesión", group: "Acciones", icon: LogOut, action: handleLogout },
-    ];
-    return [...ops, ...admin, ...actions];
-  }, [visibleMenuGroups, handleLogout]);
+  // Mismos ítems que la paleta de comandos (sin acciones): para los accesos directos.
+  const allItems = useMemo(() => menuGroupsToPaletteItems(visibleMenuGroups), [visibleMenuGroups]);
 
   const allNavHrefs = useMemo(
     () => visibleMenuGroups.flatMap((g) => g.items),
@@ -282,17 +174,6 @@ export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: App
     if (bestGroup) setOpenGroup(bestGroup.title);
   }, [pathname, visibleMenuGroups]);
 
-  useEffect(() => {
-    function handleShortcut(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen((v) => !v);
-      }
-    }
-    window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
-
   if (!hasHydrated || !user) return null;
 
   // Sombra solo cuando el panel expandido flota como overlay (hover sin pin).
@@ -304,7 +185,6 @@ export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: App
 
   return (
     <>
-      <CommandPalette items={allItems} open={searchOpen} onClose={() => setSearchOpen(false)} />
       <aside
         className={cn(
           "app-sidebar fixed inset-y-0 left-0 z-30 flex flex-col overflow-hidden text-white transition-[width,box-shadow] duration-300 ease-out",
@@ -367,17 +247,19 @@ export function AppSidebar({ onNavigate, forceExpanded, defaultOpenGroups }: App
           {!isSuperAdmin && (
           <button
             type="button"
-            onClick={() => setSearchOpen(true)}
+            onClick={openPalette}
+            aria-label={`Buscar pantallas y acciones (${modKey}+K)`}
+            aria-keyshortcuts={modKey === "⌘" ? "Meta+K" : "Control+K"}
             className={cn(
               "flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-sm text-white/80 transition-colors hover:bg-white/15 hover:text-white",
               !effectivelyExpanded && "justify-center px-0"
             )}
           >
-            <Search className="h-4 w-4 shrink-0" />
+            <Search aria-hidden className="h-4 w-4 shrink-0" />
             {effectivelyExpanded && (
               <>
-                <span className="flex-1 text-left">Buscar...</span>
-                <span className="rounded border border-white/20 px-1 text-[10px]">⌘K</span>
+                <span aria-hidden className="flex-1 text-left">Buscar...</span>
+                <kbd aria-hidden className="rounded border border-white/20 px-1 font-sans text-[10px]">{modKey === "⌘" ? "⌘K" : "Ctrl K"}</kbd>
               </>
             )}
           </button>
@@ -575,31 +457,11 @@ function NavGroup({
         {!isOpen && <Icon className="h-3.5 w-3.5 shrink-0" />}
         {title}
       </button>
-      <AnimatePresence initial={false}>
-        {isOpen && (
-          <m.div
-            key="content"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.25, ease: [0.4, 0, 0.2, 1] }}
-            className="overflow-hidden"
-          >
-            <div className="flex min-h-0 flex-col gap-0.5 pb-0.5 pl-2 pt-0.5">
-              {Children.map(children, (child, i) => (
-                <m.div
-                  key={i}
-                  initial={{ opacity: 0, x: -8 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.2, delay: 0.04 * i, ease: "easeOut" }}
-                >
-                  {child}
-                </m.div>
-              ))}
-            </div>
-          </m.div>
-        )}
-      </AnimatePresence>
+      {isOpen && (
+        <div className="flex min-h-0 flex-col gap-0.5 pb-0.5 pl-2 pt-0.5">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
