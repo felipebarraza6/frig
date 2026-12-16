@@ -79,20 +79,25 @@ const OUT_REASON_LABELS: Record<string, string> = {
 };
 
 export async function createInventoryMovement(payload: InventoryHistoryRequest): Promise<InventoryHistory> {
-  // El action create_movement/ del backend espera `product_id` (el serializer
-  // InventoryHistoryRequest del esquema dice `product`, pero el action no lo acepta).
-  const { product, movement_type, quantity, notes, ...rest } = payload;
+  // El action create_movement/ del backend (InventoryMovementSerializer) espera
+  // `product_id` y `warehouse_id`. El esquema InventoryHistoryRequest dice
+  // `product` y `warehouse`, pero el action ignora esas claves en silencio:
+  // con `warehouse` la bodega elegida se perdía y el stock caía en la bodega
+  // por defecto.
+  const { product, warehouse, movement_type, quantity, notes, ...rest } = payload;
+  const location = warehouse ? { warehouse_id: warehouse } : {};
   const isOut = movement_type === "OUT" || SET_STOCK_TYPES.has(movement_type);
   const reason = OUT_REASON_LABELS[movement_type] ?? "Salida";
   const body = isOut
     ? {
         ...rest,
+        ...location,
         product_id: product,
         movement_type: "OUT",
         quantity: -Math.abs(Number(quantity)),
         notes: notes?.trim() ? `${reason}: ${notes.trim()}` : reason,
       }
-    : { ...rest, product_id: product, movement_type, quantity, notes };
+    : { ...rest, ...location, product_id: product, movement_type, quantity, notes };
   return apiFetch<InventoryHistory>("/inventory/inventory-history/create_movement/", {
     method: "POST",
     body,
