@@ -177,7 +177,7 @@ export default function DashboardPage() {
                 setCustomRange((prev) => ({ start, end: prev.end < start ? start : prev.end }));
                 setRange("custom");
               }}
-              className="min-w-0 flex-1 border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-foreground outline-none sm:flex-none"
+              className="min-w-0 flex-1 border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none"
             />
             <span className="text-xs text-muted-foreground">-</span>
             <input
@@ -189,7 +189,7 @@ export default function DashboardPage() {
                 setCustomRange((prev) => ({ start: prev.start > end ? end : prev.start, end }));
                 setRange("custom");
               }}
-              className="min-w-0 flex-1 border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-foreground outline-none sm:flex-none"
+              className="min-w-0 flex-1 border-0 bg-transparent px-1 py-0.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none"
             />
           </div>
         }

@@ -6,6 +6,7 @@ import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client
 import { LazyMotion, MotionConfig, domAnimation } from "framer-motion";
 import { ApiError } from "@/lib/api/client";
 import { AppProvider } from "@/lib/app-context";
+import { EntryTransition } from "@/components/entry-transition";
 import { useSessionStore } from "@/lib/store/session";
 import { isOnline } from "@/lib/net/online";
 import {
@@ -55,6 +56,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const persister = useMemo(() => createQueryPersister(storageKey), [storageKey]);
 
   return (
+    <>
     <PersistQueryClientProvider
       // Remount al cambiar usuario/sucursal para hidratar el blob correcto.
       key={storageKey}
@@ -79,5 +81,8 @@ export function Providers({ children }: { children: ReactNode }) {
         </MotionConfig>
       </LazyMotion>
     </PersistQueryClientProvider>
+    {/* Fuera del provider con key: sobrevive al remonte del login → app. */}
+    <EntryTransition />
+    </>
   );
 }

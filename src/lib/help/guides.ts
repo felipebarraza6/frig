@@ -130,7 +130,7 @@ export const HELP_GUIDES: HelpGuide[] = [
         heading: "Roles habituales",
         body: [
           "OWNER: contrata plan, gestiona sucursal y equipo.",
-          "ADMIN_LOCAL: opera y configura módulos, sin cancelar suscripción de plataforma.",
+          "ADMIN_LOCAL: opera todo como el dueño (ventas, caja, inventario, equipo), sin cambiar datos, módulos ni plan de la sucursal.",
           "CAJERO: POS, caja y cobros. GARZÓN: mesas y pedidos. COCINERO: KDS.",
         ],
       },
@@ -1165,6 +1165,55 @@ export const HELP_GUIDES: HelpGuide[] = [
           "Soporte: casos del equipo (problemas, dudas, ideas, visitas).",
         ],
         tips: ["La consola API no lista secretos ni funciones que la app no usa."],
+      },
+    ],
+  },
+
+  {
+    slug: "atajos-y-accesibilidad",
+    title: "Atajos y accesibilidad",
+    summary: "Paleta de comandos (Cmd/Ctrl+K), guía de atajos con ? y uso con teclado o lector de pantalla.",
+    group: "ayuda",
+    module: null,
+    audience: ["ops", "admin", "dev"],
+    icon: "BookOpen",
+    sections: [
+      {
+        heading: "Paleta de comandos",
+        body: [
+          "Cmd+K en Mac o Ctrl+K en Windows y Linux abre la paleta desde cualquier pantalla, también desde el terminal de venta y la cocina.",
+          "Escribe el nombre de una pantalla o una palabra parecida: \"stock\" lleva a Inventario y \"vender\" al POS. No importan las tildes ni las mayúsculas.",
+          "Muestra solo las pantallas que tu rol puede abrir. Un cajero ve POS, caja y ventas; un garzón, POS y mesas; cocina, el KDS.",
+          "Acciones: ver atajos, cambiar de sucursal (si tienes más de una) y cerrar sesión.",
+        ],
+        tips: [
+          "Las flechas mueven la selección, Enter abre y Esc cierra.",
+          "Cmd o Ctrl + 1 a 5 abre directo uno de los primeros cinco resultados.",
+          "Arriba aparecen las últimas pantallas que abriste desde la paleta.",
+        ],
+        example: {
+          kicker: "Paleta",
+          title: "Buscar: stock",
+          items: ["Inventario · Catálogo"],
+        },
+      },
+      {
+        heading: "Guía de atajos",
+        body: [
+          "Presiona ? (fuera de un campo de texto) para ver todos los atajos de la app.",
+          "También está en la paleta: escribe \"atajos\".",
+        ],
+      },
+      {
+        heading: "Uso con teclado",
+        body: [
+          "Tab avanza al siguiente control y Shift+Tab vuelve.",
+          "La paleta y la guía de atajos guardan el foco adentro mientras están abiertas y lo devuelven al control de donde saliste al cerrar.",
+          "La paleta anuncia al lector de pantalla cuántos resultados hay y cuál está seleccionado.",
+        ],
+        limits: [
+          "El salón 3D del terminal de venta y los gráficos de los informes no se pueden recorrer con lector de pantalla.",
+        ],
       },
     ],
   },
