@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
-import { PASS_RAILS, type PassRailKey, type PassTicket } from "@/content/landing-pass";
+import { PASS_RAILS, passRailTickets, type PassRailKey, type PassTicket } from "@/content/landing-pass";
 import { cn } from "@/lib/utils";
 
 /* Inclinación fija por posición: el papel nunca cuelga derecho. */
@@ -32,10 +32,23 @@ function Ticket({ ticket, index }: { ticket: PassTicket; index: number }) {
  * avanzan por él como un pedido que pasa de estación. Es decorativo: el
  * contenido real de cada sección no depende de esto.
  *
+ * Las comandas siguen al rubro encendido en el letrero (caseSlug): una
+ * heladería cuelga conos, un pub cuelga pintas. Al cambiar de rubro las
+ * comandas vuelven a caer.
+ *
  * Con prefers-reduced-motion queda quieto (sin caída, sin deslizamiento).
  */
-export function PassRail({ rail, className }: { rail: PassRailKey; className?: string }) {
-  const { tickets, station } = PASS_RAILS[rail];
+export function PassRail({
+  rail,
+  caseSlug,
+  className,
+}: {
+  rail: PassRailKey;
+  caseSlug?: string | null;
+  className?: string;
+}) {
+  const { station } = PASS_RAILS[rail];
+  const tickets = passRailTickets(rail, caseSlug);
   const ref = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotion();
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start end", "end start"] });
@@ -57,7 +70,7 @@ export function PassRail({ rail, className }: { rail: PassRailKey; className?: s
       >
         {tickets.map((ticket, i) => (
           <motion.div
-            key={ticket.head}
+            key={`${caseSlug ?? "base"}-${ticket.head}`}
             className={cn("pass-ticket", i === 2 && "hidden sm:block")}
             style={{ rotate: TILTS[i % TILTS.length] }}
             initial={reduce ? false : { y: -22, opacity: 0, rotate: TILTS[i % TILTS.length] * 3 }}
