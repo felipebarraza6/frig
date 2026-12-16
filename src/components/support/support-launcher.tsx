@@ -13,7 +13,6 @@ import {
   FolderKanban,
   MessageSquareWarning,
   X,
-  MessageSquarePlus,
 } from "lucide-react";
 import { SupportCreateModal } from "@/components/support/support-create-modal";
 import type { SupportInquiryKind } from "@/lib/api/support";
@@ -62,9 +61,11 @@ const QUICK: {
 /**
  * Acceso global a crear tickets / feedback.
  *
- * Antes era una tira de ~17px en el borde (casi invisible). Ahora:
- * - Desktop: chip fijo a la derecha con texto "Soporte".
- * - Móvil: FAB sobre el dock inferior con etiqueta clara.
+ * Es un ícono redondo pequeño y discreto (atenuado hasta hover o foco) para
+ * no tapar el contenido. El nombre va en aria-label y en un tooltip que
+ * aparece con hover o con foco de teclado.
+ * - Desktop: centro-derecha, pegado al borde.
+ * - Móvil: sobre el dock inferior.
  *
  * No se oculta por módulo, plan ni rol: cualquier usuario autenticado lo ve
  * (el layout solo lo monta dentro de la app autenticada).
@@ -123,7 +124,7 @@ export function SupportLauncher() {
           "fixed z-40 flex flex-col items-end gap-2",
           // Móvil: sobre el dock (pb-24 del main). Desktop: centro-derecha.
           "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3",
-          "md:bottom-auto md:right-3 md:top-1/2 md:-translate-y-1/2",
+          "md:bottom-auto md:right-2 md:top-1/2 md:-translate-y-1/2",
         )}
       >
         <AnimatePresence>
@@ -199,27 +200,33 @@ export function SupportLauncher() {
         <button
           type="button"
           aria-expanded={open}
+          aria-haspopup="dialog"
           aria-label={SUPPORT_FEEDBACK_LABEL}
-          title={SUPPORT_FEEDBACK_LABEL}
           onClick={() => setOpen((v) => !v)}
           className={cn(
-            "flex items-center gap-2 rounded-full border border-primary/30 bg-background/95 px-3.5 py-2.5 text-sm font-semibold text-primary shadow-lg backdrop-blur-md",
-            "hover:bg-primary hover:text-primary-foreground",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "group relative flex h-9 w-9 items-center justify-center rounded-full border border-border/60 bg-background/80 text-muted-foreground shadow-sm backdrop-blur-md transition",
+            "opacity-60 hover:opacity-100 hover:text-primary hover:border-primary/40",
+            "focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             "touch-manipulation",
-            open && "bg-primary text-primary-foreground",
+            open && "border-primary/40 text-primary opacity-100",
           )}
         >
           {open ? (
-            <X className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+            <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           ) : (
-            <MessageSquarePlus className="h-4 w-4 shrink-0" strokeWidth={2.25} />
+            <LifeBuoy className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           )}
-          <span className="max-w-[11rem] truncate">
-            <span className="md:hidden">Soporte</span>
-            <span className="hidden md:inline">{SUPPORT_FEEDBACK_LABEL}</span>
-          </span>
-          <LifeBuoy className="hidden h-3.5 w-3.5 shrink-0 opacity-80 sm:block" />
+          {!open && (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute right-full top-1/2 mr-2 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs font-medium text-background shadow-md",
+                "opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100",
+              )}
+            >
+              {SUPPORT_FEEDBACK_LABEL}
+            </span>
+          )}
         </button>
       </div>
 
