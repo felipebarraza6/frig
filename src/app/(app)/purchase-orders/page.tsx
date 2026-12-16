@@ -53,7 +53,6 @@ import {
 } from "@/lib/api/suppliers";
 import { useCurrentBranch } from "@/lib/store/session";
 import { useToast } from "@/lib/store/toast";
-import { createInventoryMovement } from "@/lib/api/inventory";
 import { isPositiveAmount, isDateRangeValid } from "@/lib/validation";
 import { formatCLP } from "@/lib/utils";
 import { useDownloadFile, exportFilename } from "@/lib/hooks/useDownloadFile";
@@ -593,10 +592,10 @@ export default function PurchaseOrdersPage() {
     // estado Borrador" para usuarios no administradores. update_received_quantities
     // no valida estado y sirve desde DRAFT/SENT/CONFIRMED/PARTIAL_RECEIVED.
     //
-    // El backend NO carga stock al recibir (verificado en código): la entrada
-    // a bodega se registra acá como movimiento IN/PURCHASE por cada ítem, con
-    // referencia a la OC — eso habilita auditar lo comprado vs recibido vs
-    // cargado a inventario. El cierre a RECEIVED usa mark_completed
+    // El backend carga el stock al recibir: update_received_quantities crea
+    // un movimiento IN/PURCHASE por la diferencia de cada ítem con producto
+    // vinculado (referencia a la OC). Por eso acá NO se registra otro
+    // movimiento: hacerlo duplicaba la entrada. El cierre a RECEIVED usa mark_completed
     // (CONFIRMED/PARTIAL_RECEIVED) o receive del ítem (DRAFT/SENT).
     // El pago se hace aparte, desde el módulo Pagos.
     mutationFn: async ({ order, rows }: { order: PurchaseOrderList; rows: ReceiveRow[] }) => {
@@ -618,29 +617,13 @@ export default function PurchaseOrdersPage() {
       // 1) Cantidades recibidas en la OC (totales por ítem).
       let result = await updatePurchaseOrderReceivedQuantities(order.id, updates);
 
-      // 2) Entrada a bodega por la diferencia recibida ahora (best-effort:
-      //    un ítem sin producto de inventario asociado no bloquea la recepción).
-      for (const { row, delta } of deltas) {
+      // 2) Ítems sin producto de inventario vinculado: el backend no les
+      //    registra entrada, así que se avisa para cargarlos a mano.
+      for (const { row } of deltas) {
         const productId = row.supplier_product !== null
           ? receiveProductBySupplierProduct.get(row.supplier_product)
           : null;
-        if (!productId) {
-          warnings.push(row.name);
-          continue;
-        }
-        try {
-          await createInventoryMovement({
-            product: productId,
-            movement_type: "IN",
-            source_type: "PURCHASE",
-            quantity: delta,
-            reference_id: order.id,
-            reference_type: "PurchaseOrder",
-            notes: `Recepción OC ${order.order_number}`,
-          });
-        } catch {
-          warnings.push(row.name);
-        }
+        if (!productId) warnings.push(row.name);
       }
 
       // 3) Cierre a RECEIVED si ya no queda nada pendiente.
