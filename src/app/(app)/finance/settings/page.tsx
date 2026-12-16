@@ -1823,8 +1823,8 @@ function TaxTypeModal({ taxType, onSubmit, onClose, isPending, branchId }: {
       <div className="w-full rounded-t-xl border-x border-t border-border bg-background shadow-lg md:max-w-lg md:rounded-xl md:border max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h3 className="text-sm font-semibold">{taxType ? "Editar impuesto" : "Nuevo impuesto"}</h3>
-          <button type="button" onClick={onClose} className="text-muted-foreground hover:text-foreground">
-            <X className="h-4 w-4" />
+          <button type="button" onClick={onClose} aria-label="Cerrar" className="text-muted-foreground hover:text-foreground">
+            <X aria-hidden className="h-4 w-4" />
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-4 space-y-3 overflow-y-auto">

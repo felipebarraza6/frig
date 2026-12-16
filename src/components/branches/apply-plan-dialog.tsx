@@ -133,9 +133,10 @@ export function ApplyPlanDialog({ branch, onClose, onApplied }: ApplyPlanDialogP
           <button
             type="button"
             onClick={onClose}
+            aria-label="Cerrar"
             className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
-            <X className="h-4 w-4" />
+            <X aria-hidden className="h-4 w-4" />
           </button>
         </div>
 

@@ -1286,7 +1286,7 @@ export default function MoneyReportPage() {
                   setStart(next);
                   if (end < next) setEnd(next);
                 }}
-                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus:bg-muted"
+                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors hover:bg-muted focus:bg-muted"
               />
               <span className="text-xs text-muted-foreground">-</span>
               <input
@@ -1299,7 +1299,7 @@ export default function MoneyReportPage() {
                   setEnd(next);
                   if (start > next) setStart(next);
                 }}
-                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus:bg-muted"
+                className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors hover:bg-muted focus:bg-muted"
               />
             </div>
           </div>
