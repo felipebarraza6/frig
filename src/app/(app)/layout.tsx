@@ -29,6 +29,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { SupportLauncher } from "@/components/support/support-launcher";
 import { ProductIdentity } from "@/components/product-identity";
 import { ForbiddenListener } from "@/components/forbidden-listener";
+import { GlobalCommandPalette } from "@/components/command-palette/global-command-palette";
 import { HeroPlexus } from "@/components/landing/hero-plexus";
 import { enabledModuleSet, firstEnabledAllowedPath } from "@/lib/modules";
 import { SUPERADMIN_ALLOWED_PATHS as SUPERADMIN_MENU_PATHS } from "@/lib/hooks/useFrigMenu";
@@ -343,6 +344,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <RealtimeProvider>
       <ProductIdentity />
       <ForbiddenListener />
+      <GlobalCommandPalette />
       <div className="relative flex min-h-full">
         {!online && (
           <div
