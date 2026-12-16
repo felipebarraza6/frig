@@ -233,6 +233,44 @@ export function fetchLandingConfig(group?: string, slug?: string) {
   });
 }
 
+// ── Cifras públicas de la landing ────────────────────────────────────────────
+
+export interface LandingStatsModule {
+  module: string;
+  label: string;
+  /** Sucursales cliente que tienen el módulo activo. */
+  branches: number;
+}
+
+/**
+ * Agregados anónimos de los clientes del grupo. Nunca trae nombres ni montos;
+ * con muy pocos clientes el back responde available=false y ceros.
+ */
+export interface LandingStats {
+  available: boolean;
+  businesses: number;
+  branches: number;
+  orders_processed: number;
+  orders_last_30_days: number;
+  kitchen_tickets: number;
+  modules: LandingStatsModule[];
+  /** Primer día del mes en que entró el primer cliente (YYYY-MM-DD). */
+  since: string | null;
+  updated_at: string;
+}
+
+/** GET /public/landing-stats/ — misma resolución de grupo que landing-config. */
+export function fetchLandingStats(group?: string, slug?: string) {
+  const qs = new URLSearchParams();
+  if (group) qs.set("group", group);
+  if (slug) qs.set("slug", slug);
+  const query = qs.toString();
+  return apiFetch<LandingStats>(`/public/landing-stats/${query ? `?${query}` : ""}`, {
+    auth: "none",
+    branch: "none",
+  });
+}
+
 // ── Canje del magic-link de acceso post-pago ─────────────────────────────────
 
 /**

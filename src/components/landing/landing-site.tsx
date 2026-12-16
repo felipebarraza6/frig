@@ -76,7 +76,12 @@ import { HeroPlexus } from "@/components/landing/hero-plexus";
 import { FrigWordmarkMatrix } from "@/components/landing/frig-wordmark-matrix";
 import { CheckoutModal } from "@/components/landing/checkout-modal";
 import { ProductInteractivePreview } from "@/components/landing/product-interactive-preview";
-import { motion, AnimatePresence } from "framer-motion";
+import { PassRail } from "@/components/landing/pass-rail";
+import { TicketFeed } from "@/components/landing/ticket-feed";
+import { NeonIdentity, type NeonIdentityCase } from "@/components/landing/neon-identity";
+import { LandingStatsSection } from "@/components/landing/landing-stats";
+import "@/components/landing/landing-gastro.css";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 /**
@@ -425,6 +430,7 @@ function Hero({
   entering,
   onReenter,
   brand,
+  cases,
 }: {
   hero: LandingHero | null;
   ctas?: { primary?: LandingCta; secondary?: LandingCta };
@@ -432,7 +438,10 @@ function Hero({
   entering: boolean;
   onReenter: () => void;
   brand: LandingBrand;
+  cases: NeonIdentityCase[];
 }) {
+  // Color de la marca de ejemplo encendida en el letrero neón.
+  const [identity, setIdentity] = useState("#c67d52");
   // Contenido dinámico: el endpoint manda; el copy local es solo fallback.
   const headline = brand.isFrig
     ? LANDING_VALUE_PROP.headline
@@ -452,13 +461,18 @@ function Hero({
   // no entera. El contenido del hero queda estático (el fondo ya se mueve).
 
   return (
-    <section id="inicio" className="relative z-10 min-h-[calc(100dvh-4.5rem)]">
+    <section
+      id="inicio"
+      className="relative z-10 min-h-[calc(100dvh-4.5rem)]"
+      style={brand.isFrig ? ({ "--identity": identity } as React.CSSProperties) : undefined}
+    >
       {brand.isFrig && (
         <HeroFriggReveal
           src={publicAsset(LANDING_ORIGIN.image)}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
       )}
+      {brand.isFrig && <div className="hero-identity-glow pointer-events-none absolute inset-0" aria-hidden />}
       <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-4.5rem)] max-w-4xl flex-col items-center justify-center px-4 py-12 text-center sm:px-6">
         {savedUser && (
           <div className="mb-8 flex items-center gap-3 rounded-full border border-white/10 bg-white/[0.04] py-1.5 pl-1.5 pr-4">
@@ -531,6 +545,17 @@ function Hero({
           >
             {continuation}
           </motion.p>
+        ) : null}
+
+        {brand.isFrig && cases.length > 0 ? (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.45, delay: 0.3, ease: "easeOut" }}
+            className="mt-8"
+          >
+            <NeonIdentity cases={cases} onColorChange={setIdentity} />
+          </motion.div>
         ) : null}
 
         <motion.div
@@ -705,7 +730,7 @@ function SimuladorSection() {
     >
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="mb-6 flex flex-col gap-3 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
-          <div className="max-w-xl">
+          <TicketFeed className="max-w-xl">
             <p className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.22em] text-[#c67d52]">
               <span className="inline-block h-2 w-2 rotate-45 bg-[#c67d52]" aria-hidden />
               Producto
@@ -713,7 +738,7 @@ function SimuladorSection() {
             <h2 className="font-display mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
               Recorre el turno como si ya fuera tuyo
             </h2>
-          </div>
+          </TicketFeed>
           <p className="max-w-sm text-sm leading-relaxed text-zinc-500">
             Cambia de rol y abre caja, cocina, mesas o informes. Es el mismo sistema, no un mock de marketing.
           </p>
@@ -734,17 +759,9 @@ function demoMonogram(name: string): string {
     .join("");
 }
 
-function UseCases({
-  items,
-  brand,
-  plan,
-}: {
-  items?: LandingUseCaseItem[];
-  brand: LandingBrand;
-  plan?: React.ReactNode;
-}) {
-  // Endpoint manda (orden + activos); fallback local si no viene nada.
-  const cases = items
+/** Endpoint manda (orden + activos); fallback local si no viene nada. */
+function resolveUseCases(items: LandingUseCaseItem[] | undefined): NeonIdentityCase[] {
+  return items
     ? items
         .filter((u) => u.active)
         .sort((a, b) => a.order - b.order)
@@ -756,10 +773,21 @@ function UseCases({
           highlight: u.highlight,
         }))
     : LANDING_USE_CASES;
+}
+
+function UseCases({
+  cases,
+  brand,
+  plan,
+}: {
+  cases: NeonIdentityCase[];
+  brand: LandingBrand;
+  plan?: React.ReactNode;
+}) {
   return (
     <section id="demos" className="relative z-10 scroll-mt-20 py-12 sm:py-16">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-12">
-        <div className="max-w-2xl lg:col-start-1">
+        <TicketFeed className="max-w-2xl lg:col-start-1">
           <p className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.22em] text-[#c67d52]">
             <span className="inline-block h-2 w-2 rotate-45 bg-[#c67d52]" aria-hidden />
             Casos de uso
@@ -770,7 +798,7 @@ function UseCases({
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
             Cada caso es un negocio con su venta, su cocina y su cierre. Entras sin registro y recorres cómo se lleva ese rubro en {brand.name}.
           </p>
-        </div>
+        </TicketFeed>
 
         {plan ? (
           <div className="lg:col-start-2 lg:row-start-1 lg:row-span-2">
@@ -785,7 +813,7 @@ function UseCases({
               href={`/login/${useCase.slug}`}
               target="_blank"
               rel="noreferrer"
-              className="group flex items-center gap-3 rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5 transition-colors hover:border-[#c67d52]/40"
+              className="pass-lamp group flex items-center gap-3 rounded-xl border border-white/10 bg-[#101010] px-3 py-2.5 transition-colors hover:border-[#c67d52]/40"
             >
               <span
                 className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-[11px] font-bold text-white"
@@ -941,11 +969,16 @@ function Features({ items }: { items?: LandingFeatureItem[] }) {
   const current = feats[Math.min(active, Math.max(feats.length - 1, 0))];
   const scope = current ? (MODULE_SCOPES[current.title] ?? "Frig") : "Frig";
   const dossier = current ? LANDING_MODULE_DOSSIERS[current.title] : undefined;
+  const reduceMotion = useReducedMotion();
+  const cycleStage = current
+    ? LANDING_CYCLE.findIndex((stage) => stage.module === current.title)
+    : -1;
+  const cycleProgress = cycleStage >= 0 ? (cycleStage + 1) / LANDING_CYCLE.length : 0;
 
   return (
     <section id="producto" className="relative z-10 scroll-mt-20 pt-8 pb-20 sm:pt-10 sm:pb-28">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <TicketFeed className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
           <h2 className="font-display text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             La gestión, módulo por módulo
           </h2>
@@ -953,14 +986,23 @@ function Features({ items }: { items?: LandingFeatureItem[] }) {
             <span className="font-display text-lg font-semibold text-white">{feats.length}</span>
             {" "}en la misma cuenta
           </p>
-        </div>
+        </TicketFeed>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-400 sm:text-base">
           Frig no es una lista de programas sueltos. Es la gestión comercial del negocio y, con el tiempo, su ERP. Cada módulo toma un tramo del día y le entrega el dato al que sigue. El recorrido de abajo es esa cadena. En cada ficha está el oficio del módulo y con quién trabaja.
         </p>
         <nav
-          className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7"
+          className="relative mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7"
           aria-label="Recorrido de la gestión"
         >
+          {/* Hilo de la comanda: avanza hasta la estación del módulo abierto. */}
+          <span className="cycle-thread hidden lg:block" aria-hidden>
+            <motion.span
+              className="cycle-thread-fill block"
+              initial={false}
+              animate={{ width: `${cycleProgress * 100}%`, opacity: cycleProgress > 0 ? 1 : 0 }}
+              transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 120, damping: 20 }}
+            />
+          </span>
           {LANDING_CYCLE.map((stage, index) => {
             const target = feats.findIndex((feature) => feature.title === stage.module);
             const onStage = current?.title === stage.module;
@@ -980,9 +1022,10 @@ function Features({ items }: { items?: LandingFeatureItem[] }) {
               >
                 <span className="flex items-center gap-1.5">
                   <span
+                    key={onStage ? `ding-${stage.module}` : stage.module}
                     className={cn(
                       "grid h-5 min-w-5 place-items-center rounded-full px-1 text-[10px] font-semibold",
-                      onStage ? "bg-[#c67d52] text-black" : "bg-white/10 text-zinc-300",
+                      onStage ? "cycle-ding bg-[#c67d52] text-black" : "bg-white/10 text-zinc-300",
                     )}
                   >
                     {index + 1}
@@ -1238,6 +1281,7 @@ export function LandingSite() {
   const group = configQuery.data?.group;
   const content = configQuery.data?.content ?? null;
   const heroCopy = group?.hero ?? null;
+  const useCases = useMemo(() => resolveUseCases(content?.use_cases), [content?.use_cases]);
   const contactEmail =
     content?.contact?.email || group?.contact_email || DEMO_CONTACTS.to;
   const demoSubject = content?.contact?.demo_subject || DEMO_CONTACTS.subject;
@@ -1277,10 +1321,16 @@ export function LandingSite() {
           entering={entering}
           onReenter={handleReenter}
           brand={brand}
+          cases={useCases}
         />
+        {/* Las comandas de ejemplo son de Frig; una marca propia no las hereda. */}
+        {brand.isFrig && <PassRail rail="comanda" />}
+        {/* Cifras anónimas de los clientes de Frig; una marca propia no las muestra. */}
+        <LandingStatsSection group={checkoutGroup} enabled={brand.isFrig} />
         <SimuladorSection />
+        {brand.isFrig && <PassRail rail="cobro" className="-mt-10 sm:-mt-16" />}
         <UseCases
-          items={content?.use_cases}
+          cases={useCases}
           brand={brand}
           plan={
             <PricingSection
@@ -1293,6 +1343,7 @@ export function LandingSite() {
             />
           }
         />
+        {brand.isFrig && <PassRail rail="cierre" />}
         <Features items={content?.features} />
       </main>
       <Footer

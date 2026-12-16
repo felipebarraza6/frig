@@ -1,0 +1,414 @@
+/* ── Landing: identidad de pase de cocina ─────────────────────────────────
+   Riel de comandas entre secciones, papel térmico, lámpara de pase al hover
+   y corte de impresora en los títulos. Solo la landing importa este archivo;
+   la app sigue con DESIGN.md. Colores fijos a propósito: la landing de Frig
+   tiene su propio lenguaje (cobre sobre negro), igual que el hero frig-*. */
+
+/* ── Riel ─────────────────────────────────────────────────────────────── */
+.pass-rail {
+  height: 9.5rem;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pass-rail-bar {
+  position: relative;
+  height: 3px;
+  margin-top: 1.75rem;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(161, 161, 170, 0.18) 6%,
+    rgba(212, 212, 216, 0.42) 50%,
+    rgba(161, 161, 170, 0.18) 94%,
+    transparent 100%
+  );
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+}
+
+/* Lámpara de pase: luz cálida que baja sobre el riel. */
+.pass-lamp-glow {
+  position: absolute;
+  inset: -2rem 8% auto 8%;
+  height: 7rem;
+  background: radial-gradient(
+    60% 100% at 30% 0%,
+    rgba(240, 162, 106, 0.12) 0%,
+    rgba(198, 125, 82, 0.05) 45%,
+    transparent 75%
+  );
+  filter: blur(6px);
+}
+
+.pass-ticket {
+  position: relative;
+  margin-top: -0.35rem;
+  padding-top: 0.25rem;
+  transform-origin: 50% 0;
+  filter: drop-shadow(0 12px 12px rgba(0, 0, 0, 0.7));
+}
+
+/* Papel térmico: blanco tibio, tinta café, borde inferior dentado. */
+.pass-ticket-paper {
+  position: relative;
+  width: 9.25rem;
+  padding: 0.85rem 0.7rem 0.95rem;
+  background: linear-gradient(180deg, #f6f1e7 0%, #ece5d6 100%);
+  color: #2b241f;
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.625rem;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  transform-origin: 50% 0;
+  animation: pass-ticket-sway 7s ease-in-out infinite;
+  animation-delay: var(--sway-delay, 0s);
+  -webkit-mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 8px 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - 4px) no-repeat;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / 8px 51% repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - 4px) no-repeat;
+}
+
+/* Pinza metálica que sujeta la comanda al riel. */
+.pass-ticket-clip {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 50%;
+  width: 1.6rem;
+  height: 0.6rem;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: linear-gradient(180deg, #d4d4d8 0%, #71717a 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.pass-ticket-head {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.pass-ticket-rule {
+  margin: 0.35rem 0;
+  border-top: 1px dashed rgba(43, 36, 31, 0.45);
+}
+
+.pass-ticket-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pass-ticket-stamp {
+  display: inline-block;
+  margin-top: 0.45rem;
+  padding: 0.05rem 0.3rem;
+  border: 1px solid #a8572b;
+  border-radius: 2px;
+  color: #a8572b;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  transform: rotate(-2deg);
+}
+
+@keyframes pass-ticket-sway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(0.9deg);
+  }
+}
+
+/* ── Corte de impresora bajo los títulos ──────────────────────────────── */
+.ticket-feed-cut {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.5rem;
+  height: 1px;
+  transform-origin: left center;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(232, 176, 138, 0.9) 0 6px,
+    transparent 6px 10px
+  );
+  pointer-events: none;
+}
+
+/* ── Lámpara de pase al hover (casos de uso, planes) ──────────────────── */
+.pass-lamp {
+  position: relative;
+  isolation: isolate;
+}
+.pass-lamp::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    70% 90% at 50% -10%,
+    rgba(240, 162, 106, 0.16) 0%,
+    rgba(198, 125, 82, 0.05) 45%,
+    transparent 75%
+  );
+  transition: opacity 0.35s ease;
+}
+/* Vapor: dos hebras finas que suben mientras el plato está bajo la lámpara. */
+.pass-lamp::after {
+  content: "";
+  position: absolute;
+  top: 0.15rem;
+  right: 1.1rem;
+  width: 10px;
+  height: 18px;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    linear-gradient(rgba(255, 237, 213, 0.5), transparent) 1px 0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255, 237, 213, 0.35), transparent) 7px 4px / 1px 80% no-repeat;
+  filter: blur(0.6px);
+}
+.pass-lamp:hover::before,
+.pass-lamp:focus-visible::before {
+  opacity: 1;
+}
+.pass-lamp:hover::after,
+.pass-lamp:focus-visible::after {
+  animation: pass-steam 1.8s ease-out infinite;
+}
+@keyframes pass-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scaleY(0.6);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scaleY(1.1);
+  }
+}
+
+/* ── Recorrido del turno: hilo de la comanda bajo las estaciones ──────── */
+.cycle-thread {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.65rem;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.cycle-thread-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(198, 125, 82, 0.25), #c67d52 70%, #ffd9a8);
+}
+
+/* Campanita de pase: el número de la estación activa "suena" al llegar. */
+.cycle-ding {
+  animation: cycle-ding 0.6s ease-out;
+}
+@keyframes cycle-ding {
+  0% {
+    box-shadow: 0 0 0 0 rgba(240, 162, 106, 0.7);
+  }
+  100% {
+    box-shadow: 0 0 0 8px rgba(240, 162, 106, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pass-ticket-paper,
+  .pass-lamp:hover::after,
+  .pass-lamp:focus-visible::after,
+  .cycle-ding {
+    animation: none;
+  }
+}
+
+/* Colores animables: al cambiar de marca, el neón y el resplandor se
+   funden de un color al otro en vez de saltar. */
+@property --neon {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c67d52;
+}
+@property --identity {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #c67d52;
+}
+
+/* ── Letrero neón del hero ───────────────────────────────────────────────
+   --neon lo pone NeonIdentity con el color del caso de uso visible. El tubo
+   se enciende con un parpadeo corto (como un letrero de local de comida
+   rápida al abrir) y el resplandor sigue el color de cada marca. */
+.neon-identity {
+  transition: --neon 0.7s ease;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.neon-identity-kicker {
+  font-size: 0.6875rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgb(161 161 170);
+}
+.neon-identity-sign {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 1rem;
+  border: 1.5px solid color-mix(in srgb, var(--neon) 70%, white 10%);
+  padding: 0.75rem 1.5rem 0.625rem;
+  background: color-mix(in srgb, var(--neon) 7%, rgba(10, 10, 10, 0.72));
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--neon) 60%, transparent),
+    0 0 26px color-mix(in srgb, var(--neon) 35%, transparent),
+    inset 0 0 14px color-mix(in srgb, var(--neon) 22%, transparent);
+}
+.neon-identity-sign:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 4px;
+}
+.neon-identity-tube {
+  font-family: var(--font-display, inherit);
+  font-size: clamp(1.75rem, 5vw, 2.75rem);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--neon) 35%, white);
+  text-shadow:
+    0 0 4px color-mix(in srgb, var(--neon) 90%, white),
+    0 0 14px var(--neon),
+    0 0 36px color-mix(in srgb, var(--neon) 70%, transparent);
+  animation: neon-power-on 0.9s steps(1, end) both;
+}
+.neon-identity-name {
+  font-size: 0.75rem;
+  color: rgb(212 212 216);
+}
+.neon-identity-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: rgb(161 161 170);
+}
+.neon-identity-controls button {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 999px;
+  transition: color 0.2s, background-color 0.2s;
+}
+.neon-identity-controls button:hover,
+.neon-identity-controls button:focus-visible {
+  color: white;
+  background: rgba(255, 255, 255, 0.08);
+}
+.neon-identity-dots {
+  display: flex;
+  gap: 0.3rem;
+}
+.neon-identity-dots span {
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background-color 0.3s, box-shadow 0.3s, transform 0.3s;
+}
+.neon-identity-dots span[data-active] {
+  background: var(--dot);
+  box-shadow: 0 0 8px var(--dot);
+  transform: scale(1.35);
+}
+@keyframes neon-power-on {
+  0% { opacity: 0.12; }
+  8% { opacity: 1; }
+  14% { opacity: 0.2; }
+  22% { opacity: 0.95; }
+  30% { opacity: 0.35; }
+  44% { opacity: 1; }
+  100% { opacity: 1; }
+}
+
+/* Resplandor de fondo del hero que toma el color de la marca visible. */
+.hero-identity-glow {
+  background: radial-gradient(
+    ellipse 55% 40% at 50% 62%,
+    color-mix(in srgb, var(--identity, #c67d52) 22%, transparent),
+    transparent 70%
+  );
+  transition: --identity 0.9s ease;
+}
+
+/* ── Cifras en vivo ───────────────────────────────────────────────────── */
+.stats-live-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: #f0a26a;
+  box-shadow: 0 0 0 0 rgba(240, 162, 106, 0.6);
+  animation: stats-live 2.2s ease-out infinite;
+}
+@keyframes stats-live {
+  0% { box-shadow: 0 0 0 0 rgba(240, 162, 106, 0.6); }
+  70%, 100% { box-shadow: 0 0 0 8px rgba(240, 162, 106, 0); }
+}
+.stats-board {
+  background: rgba(255, 255, 255, 0.08);
+}
+.stats-cell {
+  background: #0e0e0e;
+  padding: 1.25rem 1.25rem 1.5rem;
+}
+.stats-figure {
+  text-shadow: 0 0 22px rgba(198, 125, 82, 0.35);
+}
+.stats-module {
+  border-radius: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #101010;
+  padding: 0.625rem 0.75rem 0.75rem;
+}
+.stats-module-bar {
+  display: block;
+  margin-top: 0.5rem;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.stats-module-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(198, 125, 82, 0.4), #c67d52 60%, #ffd9a8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .neon-identity-tube,
+  .stats-live-dot {
+    animation: none;
+  }
+  .neon-identity,
+  .hero-identity-glow {
+    transition: none;
+  }
+}
