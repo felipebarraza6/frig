@@ -47,8 +47,6 @@ import {
   LANDING_PLANS,
   LANDING_INTEGRATION_UF,
   LANDING_PRICING_NOTE,
-  LANDING_CYCLE,
-  LANDING_MODULE_DOSSIERS,
   LANDING_ORIGIN,
   LANDING_STAGING_URL,
   LANDING_USE_CASES,
@@ -71,7 +69,7 @@ import { mediaUrl } from "@/lib/api/client";
 import { publicAsset } from "@/lib/public-asset";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroFriggReveal } from "@/components/landing/hero-frigg-reveal";
-import { ModuleStage } from "@/components/landing/module-stage";
+import { PizzaJourney } from "@/components/landing/pizza-journey";
 import { HeroPlexus } from "@/components/landing/hero-plexus";
 import { FrigWordmarkMatrix } from "@/components/landing/frig-wordmark-matrix";
 import { CheckoutModal } from "@/components/landing/checkout-modal";
@@ -81,7 +79,7 @@ import { TicketFeed } from "@/components/landing/ticket-feed";
 import { NeonIdentity, type NeonIdentityCase } from "@/components/landing/neon-identity";
 import { LandingStatsSection } from "@/components/landing/landing-stats";
 import "@/components/landing/landing-gastro.css";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 /**
@@ -965,15 +963,6 @@ function Features({ items }: { items?: LandingFeatureItem[] }) {
     }
     return merged;
   }, [items]);
-  const [active, setActive] = useState(0);
-  const current = feats[Math.min(active, Math.max(feats.length - 1, 0))];
-  const scope = current ? (MODULE_SCOPES[current.title] ?? "Frig") : "Frig";
-  const dossier = current ? LANDING_MODULE_DOSSIERS[current.title] : undefined;
-  const reduceMotion = useReducedMotion();
-  const cycleStage = current
-    ? LANDING_CYCLE.findIndex((stage) => stage.module === current.title)
-    : -1;
-  const cycleProgress = cycleStage >= 0 ? (cycleStage + 1) / LANDING_CYCLE.length : 0;
 
   return (
     <section id="producto" className="relative z-10 scroll-mt-20 pt-8 pb-20 sm:pt-10 sm:pb-28">
@@ -988,128 +977,9 @@ function Features({ items }: { items?: LandingFeatureItem[] }) {
           </p>
         </TicketFeed>
         <p className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-400 sm:text-base">
-          Frig no es una lista de programas sueltos. Es la gestión comercial del negocio y, con el tiempo, su ERP. Cada módulo toma un tramo del día y le entrega el dato al que sigue. El recorrido de abajo es esa cadena. En cada ficha está el oficio del módulo y con quién trabaja.
+          Frig no es una lista de programas sueltos. Es la gestión comercial del negocio y, con el tiempo, su ERP. Cada módulo toma un tramo del día y le entrega el dato al que sigue. Abajo, una pizza recorre esa cadena: elige un paso o un módulo para ver qué hace cada uno y con quién trabaja.
         </p>
-        <nav
-          className="relative mt-6 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7"
-          aria-label="Recorrido de la gestión"
-        >
-          {/* Hilo de la comanda: avanza hasta la estación del módulo abierto. */}
-          <span className="cycle-thread hidden lg:block" aria-hidden>
-            <motion.span
-              className="cycle-thread-fill block"
-              initial={false}
-              animate={{ width: `${cycleProgress * 100}%`, opacity: cycleProgress > 0 ? 1 : 0 }}
-              transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 120, damping: 20 }}
-            />
-          </span>
-          {LANDING_CYCLE.map((stage, index) => {
-            const target = feats.findIndex((feature) => feature.title === stage.module);
-            const onStage = current?.title === stage.module;
-            return (
-              <button
-                key={stage.module}
-                type="button"
-                disabled={target < 0}
-                onClick={() => target >= 0 && setActive(target)}
-                aria-current={onStage ? "true" : undefined}
-                className={cn(
-                  "relative z-10 flex h-full flex-col rounded-lg border bg-[#101010] px-2.5 py-2.5 text-left transition-colors",
-                  onStage
-                    ? "border-[#c67d52]"
-                    : "border-white/10 hover:border-[#c67d52]/50",
-                )}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span
-                    key={onStage ? `ding-${stage.module}` : stage.module}
-                    className={cn(
-                      "grid h-5 min-w-5 place-items-center rounded-full px-1 text-[10px] font-semibold",
-                      onStage ? "cycle-ding bg-[#c67d52] text-black" : "bg-white/10 text-zinc-300",
-                    )}
-                  >
-                    {index + 1}
-                  </span>
-                  <span className={cn("text-sm font-semibold", onStage ? "text-white" : "text-zinc-100")}>
-                    {stage.label}
-                  </span>
-                </span>
-                <span className="mt-1.5 text-xs leading-snug text-zinc-400">{stage.detail}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div
-          role="tablist"
-          aria-label="Módulos de FRIG"
-          className="mt-4 flex flex-wrap gap-x-1 gap-y-1"
-        >
-          {feats.map((feature, i) => {
-            const selected = i === active;
-            return (
-              <button
-                key={feature.title}
-                type="button"
-                role="tab"
-                id={`modulo-tab-${i}`}
-                aria-selected={selected}
-                aria-controls="modulo-panel"
-                onClick={() => setActive(i)}
-                className={cn(
-                  "rounded-full px-3 py-1.5 text-left text-sm transition-colors",
-                  selected ? "bg-white text-black" : "text-zinc-400 hover:text-white",
-                )}
-              >
-                {feature.title}
-              </button>
-            );
-          })}
-        </div>
-
-        {current ? (
-          <div
-            role="tabpanel"
-            id="modulo-panel"
-            aria-labelledby={`modulo-tab-${active}`}
-            className="mt-8 border-t border-white/10 pt-8"
-          >
-            <div className="flex items-baseline gap-3">
-              <h3 className="font-display text-2xl font-semibold tracking-tight text-white">{current.title}</h3>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#c67d52]">{scope}</span>
-            </div>
-            {dossier ? (
-              <p className="mt-3 max-w-3xl text-sm leading-relaxed text-zinc-300 sm:text-base">{dossier.role}</p>
-            ) : (
-              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">{current.description}</p>
-            )}
-            {dossier ? <ModuleStage title={current.title} /> : null}
-            {dossier && (
-              <div className="mt-5">
-                <p className="max-w-3xl text-sm leading-relaxed text-zinc-500">{dossier.method}</p>
-                <p className="mt-3 text-sm text-zinc-400">{dossier.traits.join(" · ")}</p>
-                {dossier.links.length > 0 && (
-                  <p className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                    <span className="text-zinc-500">Sigue en</span>
-                    {dossier.links.map((name) => {
-                      const index = feats.findIndex((feature) => feature.title === name);
-                      return (
-                        <button
-                          key={name}
-                          type="button"
-                          onClick={() => index >= 0 && setActive(index)}
-                          className="text-zinc-200 underline decoration-white/20 underline-offset-4 transition-colors hover:text-white hover:decoration-[#c67d52]"
-                        >
-                          {name}
-                        </button>
-                      );
-                    })}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        ) : null}
+        <PizzaJourney modules={feats} scopes={MODULE_SCOPES} />
       </div>
     </section>
   );
