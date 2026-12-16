@@ -11,7 +11,6 @@ import { useToast, useToastStore } from "@/lib/store/toast";
 import { FRIG_ALWAYS_ON_MODULES, isModuleOfferedForActivation } from "@/lib/modules";
 import { useBranchPlanModules } from "@/lib/hooks/useBranchPlanModules";
 import {
-  useIsAdminLocal,
   useIsOperationalFloorRole,
   useIsOwner,
   useIsSuperAdmin,
@@ -42,11 +41,12 @@ export function ForbiddenListener() {
   const toast = useToast();
   const isOperationalFloor = useIsOperationalFloorRole();
   const isOwner = useIsOwner();
-  const isAdminLocal = useIsAdminLocal();
   const isSuperAdmin = useIsSuperAdmin();
-  // OWNER / ADMIN_LOCAL / superadmin pueden activar módulos desde el toast,
-  // pero solo si el plan de la sucursal incluye el módulo (o es demo / legacy).
-  const canManageModules = isOwner || isAdminLocal || isSuperAdmin;
+  // Solo OWNER / superadmin pueden activar módulos desde el toast, y solo si
+  // el plan de la sucursal incluye el módulo (o es demo / legacy). Activar
+  // módulos es administración de la sucursal: ADMIN_LOCAL recibe el aviso de
+  // pedirlo al dueño, igual que la API (IsOwnerOrSuperAdmin en branch_modules).
+  const canManageModules = isOwner || isSuperAdmin;
   const currentBranchId = useSessionStore((s) => s.currentBranchId);
   const sessionModules = useSessionStore((s) => s.modules);
   const { planModules, bypassPlanLimits, isReady: planReady } = useBranchPlanModules();
