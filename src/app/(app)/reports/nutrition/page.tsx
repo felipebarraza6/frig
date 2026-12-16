@@ -471,7 +471,7 @@ export default function NutritionReportsPage() {
                 setConsumedVisible(CONSUMED_UI_STEP);
                 setPinnedProductId(null);
               }}
-              className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none"
+              className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <span className="text-xs text-muted-foreground">-</span>
             <input
@@ -484,7 +484,7 @@ export default function NutritionReportsPage() {
                 setConsumedVisible(CONSUMED_UI_STEP);
                 setPinnedProductId(null);
               }}
-              className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none"
+              className="rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
         }
