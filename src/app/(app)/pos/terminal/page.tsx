@@ -32,12 +32,15 @@ import {
   AlertTriangle,
   Settings2,
   Package,
+  Image as ImageIcon,
+  LayoutGrid,
+  List as ListIcon,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import CartPanel from "@/components/pos/cart-panel";
-import { ProductCard } from "@/components/pos/product-card";
+import { ProductCard, type CatalogView } from "@/components/pos/product-card";
 import { ProductCardSkeletonGrid } from "@/components/pos/product-card-skeleton";
 import { PostSaleModal } from "@/components/pos/post-sale-modal";
 import type { PaymentSummary } from "@/components/pos/payment-sheet";
@@ -137,6 +140,13 @@ function numberValue(v: string): string {
 function toDecimal(v: string): string {
   return (parseInt(v || "0", 10) || 0).toFixed(2);
 }
+
+const CATALOG_VIEW_KEY = "frig.pos.catalog-view";
+const CATALOG_VIEWS: { view: CatalogView; label: string; Icon: typeof LayoutGrid }[] = [
+  { view: "photo", label: "Fotos", Icon: ImageIcon },
+  { view: "compact", label: "Cuadrícula", Icon: LayoutGrid },
+  { view: "row", label: "Lista", Icon: ListIcon },
+];
 
 export default function PosPage() {
   const branch = useCurrentBranch();
@@ -745,11 +755,34 @@ export default function PosPage() {
     return counts;
   }, [baseFiltered]);
 
+  // Vista del catálogo: la que eligió el cajero en este equipo, o automática
+  // (con fotos solo si al menos la mitad de lo visible tiene foto).
+  const [catalogViewPref, setCatalogViewPref] = useState<CatalogView | null>(() => {
+    if (typeof window === "undefined") return null;
+    const saved = window.localStorage.getItem(CATALOG_VIEW_KEY);
+    return saved === "photo" || saved === "compact" || saved === "row" ? saved : null;
+  });
+  function chooseCatalogView(view: CatalogView) {
+    setCatalogViewPref(view);
+    try {
+      window.localStorage.setItem(CATALOG_VIEW_KEY, view);
+    } catch {
+      // sin almacenamiento: vale solo para esta sesión
+    }
+  }
+
   const filtered = useMemo(() => {
     if (activeCategory === "combos") return [];
     if (activeCategory === null) return baseFiltered;
     return baseFiltered.filter((p) => p.categoryId === activeCategory);
   }, [baseFiltered, activeCategory]);
+
+  // Automática: si casi nada tiene foto, el recuadro vacío solo ocupa espacio.
+  const photoShare = useMemo(() => {
+    if (baseFiltered.length === 0) return 0;
+    return baseFiltered.filter((p) => Boolean(p.image)).length / baseFiltered.length;
+  }, [baseFiltered]);
+  const catalogView: CatalogView = catalogViewPref ?? (photoShare >= 0.5 ? "photo" : "compact");
 
   const filteredCombos = useMemo(() => {
     if (!combos) return [];
@@ -1616,10 +1649,49 @@ export default function PosPage() {
                   <p className="text-sm text-muted-foreground">No hay productos que coincidan.</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3">
+                <>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {filtered.length} {filtered.length === 1 ? "producto" : "productos"}
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-label="Vista del catálogo"
+                    className="inline-flex shrink-0 items-center rounded-lg border border-border/60 bg-background p-0.5"
+                  >
+                    {CATALOG_VIEWS.map(({ view, label, Icon }) => (
+                      <button
+                        key={view}
+                        type="button"
+                        role="radio"
+                        aria-checked={catalogView === view}
+                        onClick={() => chooseCatalogView(view)}
+                        title={label}
+                        className={cn(
+                          "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          catalogView === view
+                            ? "bg-primary/10 text-primary"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span className="hidden sm:inline">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "grid",
+                    catalogView === "photo" && "grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3",
+                    catalogView === "compact" && "grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] gap-2",
+                    catalogView === "row" && "grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-1.5",
+                  )}
+                >
                   {filtered.map((product) => (
                     <ProductCard
                       key={product.id}
+                      variant={catalogView}
                       product={product}
                       recipe={recipesByProductId.get(product.id)}
                       ingredients={ingredientsByRecipeId.get(
@@ -1635,6 +1707,7 @@ export default function PosPage() {
                     />
                   ))}
                 </div>
+                </>
               )}
             </div>
           </div>
