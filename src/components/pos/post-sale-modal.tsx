@@ -27,6 +27,7 @@ import {
 } from "@/lib/printing/qz-pos";
 import { buildOrderTicketData } from "@/lib/printing/order-ticket";
 import { usePosConfig } from "@/lib/store/pos-config";
+import type { PaymentSummary } from "@/components/pos/payment-sheet";
 
 type Order = YggdraSchemas["Order"] & {
   order_number?: string | null;
@@ -40,6 +41,8 @@ type Order = YggdraSchemas["Order"] & {
 interface PostSaleModalProps {
   order: Order;
   items?: CartItem[];
+  /** Lo que se cobró en la hoja de cobro: método, recibido y vuelto a entregar. */
+  payment?: PaymentSummary;
   branchName?: string;
   stationId?: string | number | null;
   onClose: () => void;
@@ -127,7 +130,7 @@ function downloadBlob(content: string, filename: string, type: string) {
   window.URL.revokeObjectURL(url);
 }
 
-export function PostSaleModal({ order, items, branchName, stationId, onClose }: PostSaleModalProps) {
+export function PostSaleModal({ order, items, payment, branchName, stationId, onClose }: PostSaleModalProps) {
   const branch = useCurrentBranch();
   const sponsorSlug = resolveActiveLoginSlug(branch);
   const sponsorLine = sponsorTicketLine(sponsorSlug);
@@ -300,7 +303,8 @@ export function PostSaleModal({ order, items, branchName, stationId, onClose }: 
         width: thermal.chars_per_line ?? undefined,
       });
       toast.success(`Ticket impreso en ${result.printer}`);
-      if (thermal.auto_close) onClose();
+      // Con vuelto por entregar no se cierra sola: el cajero tiene que verlo.
+      if (thermal.auto_close && !(payment && payment.change > 0)) onClose();
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "No se pudo imprimir en la térmica";
@@ -326,12 +330,36 @@ export function PostSaleModal({ order, items, branchName, stationId, onClose }: 
     <Modal
       open
       onClose={onClose}
-      title="Pago registrado"
+      title="Venta lista"
       description={`Orden ${orderLabel}`}
       size="sm"
       hideCloseButton
     >
       <ModalBody className="flex flex-col gap-3">
+        {payment && (
+          <div
+            className="flex flex-col gap-2 rounded-xl border border-success/30 bg-success/10 p-4"
+            data-testid="post-sale-change"
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-base font-semibold text-success">
+                {payment.change > 0 ? "Vuelto a entregar" : "Sin vuelto"}
+              </span>
+              <span className="text-4xl font-bold tabular-nums text-success">
+                {formatCLP(payment.change)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-success/20 pt-2 text-sm text-foreground">
+              <span>
+                {payment.methodLabel}
+                {payment.received != null && ` · recibido ${formatCLP(payment.received)}`}
+              </span>
+              <span className="font-semibold tabular-nums">
+                Total {formatCLP(Number(currentOrder.total_amount ?? 0))}
+              </span>
+            </div>
+          </div>
+        )}
         {/* Previsualización del ticket cobrado */}
         <div className="overflow-hidden rounded-lg border border-border">
           <button
@@ -537,8 +565,8 @@ export function PostSaleModal({ order, items, branchName, stationId, onClose }: 
         )}
       </ModalBody>
       <ModalFooter>
-        <Button onClick={onClose} className="w-full sm:w-auto">
-          Cerrar y seguir
+        <Button size="lg" onClick={onClose} className="h-12 w-full text-base font-semibold" data-testid="post-sale-new">
+          Nueva venta
         </Button>
       </ModalFooter>
     </Modal>

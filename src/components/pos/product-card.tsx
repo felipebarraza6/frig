@@ -43,6 +43,8 @@ function ProductTypeBadge({
     .map((i) => i.ingredient_name)
     .filter(Boolean)
     .slice(0, 3);
+  // Sin receta cargada (módulo apagado o aún cargando) no se afirma nada.
+  if (names.length === 0 && !recipe?.name) return null;
   return (
     <span
       className="inline-flex max-w-full items-start gap-1 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
@@ -50,7 +52,7 @@ function ProductTypeBadge({
     >
       <List className="mt-0.5 h-2.5 w-2.5 shrink-0" />
       <span className="min-w-0 break-words leading-tight">
-        {names.length > 0 ? names.join(", ") : recipe?.name || "Sin receta"}
+        {names.length > 0 ? names.join(", ") : recipe?.name}
       </span>
     </span>
   );

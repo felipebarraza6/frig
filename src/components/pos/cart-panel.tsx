@@ -9,7 +9,6 @@ import {
   Trash2,
   Minus,
   Plus,
-  Banknote,
   User,
   X,
   Search,
@@ -21,7 +20,6 @@ import {
   Store,
   Truck,
   Clock,
-  ChevronDown,
   Pencil,
   Percent,
 } from "lucide-react";
@@ -37,7 +35,7 @@ import {
   cartItemSubtotal,
   type CartItem,
 } from "@/lib/store/cart";
-import { formatCLP, paymentTypeLabel, cn } from "@/lib/utils";
+import { formatCLP, cn } from "@/lib/utils";
 import { useToast } from "@/lib/store/toast";
 import {
   createOrder,
@@ -51,6 +49,7 @@ import { ApiError } from "@/lib/api/client";
 import { fetchBranchPosConfig } from "@/lib/api/branches";
 import { fetchDeliveryZones } from "@/lib/api/delivery-zones";
 import { fetchPaymentMethods, createPayment } from "@/lib/api/payments";
+import { PaymentSheet, type PaymentSummary, type SheetPaymentLine } from "@/components/pos/payment-sheet";
 import { searchCustomers, createCustomer, type CustomerPayload } from "@/lib/api/customers";
 import { getCurrentCashRegister } from "@/lib/api/cash-register";
 import { CASH_KEYS } from "@/lib/api/keys";
@@ -82,6 +81,11 @@ type Order = YggdraSchemas["Order"] & {
   delivery_zone?: string | null;
   delivery_zone_id?: number | null;
 };
+/** Número visible de la orden para los avisos ("#123"), o el inicio del id. */
+function orderLabel(order: { id: string; order_number?: string | null }): string {
+  return `#${order.order_number ?? order.id.slice(0, 8)}`;
+}
+
 function useDebounce(value: string, delay = 300) {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -97,7 +101,7 @@ interface CartPanelProps {
   existingOrderId?: string | null;
   existingOrder?: Order | null;
   onOrderRegistered?: (orderType?: "SALE" | "ORDER") => void;
-  onPostSaleOrder?: (order: Order, items: CartItem[]) => void;
+  onPostSaleOrder?: (order: Order, items: CartItem[], payment?: PaymentSummary) => void;
   onClose?: () => void;
   isWaiter?: boolean;
   defaultOrderType?: "SALE" | "ORDER" | "AGREEMENT";
@@ -118,14 +122,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   const clear = useCartStore((s) => s.clear);
   const [editingDiscountItemId, setEditingDiscountItemId] = useState<string | null>(null);
 
-  interface PaymentLine {
-    id: string;
-    payment_method_id: string;
-    amount: string;
-    cash_received?: string;
-  }
-
-  const [payments, setPayments] = useState<PaymentLine[]>([]);
+  // El cobro vive en su propia hoja (PaymentSheet); acá solo se sabe si está abierta.
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [editingNotesItemId, setEditingNotesItemId] = useState<string | null>(null);
   const [draftNotes, setDraftNotes] = useState("");
   const [selectedClient, setSelectedClient] = useState<Customer | null>(null);
@@ -219,7 +217,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     });
     // Resetear el estado local que es específico de la orden anterior.
     setRemovedOrderProductIds([]);
-    setPayments([]);
     setDiscountCode("");
     setValidatedDiscount(null);
     const hasDelivery = Boolean(existingOrder.delivery_address || existingOrder.delivery_date);
@@ -407,7 +404,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         toast.warning(
           `Código válido (${result.discount.name}). El monto de este tipo se confirma al registrar la venta.`,
         );
-        resetPayments();
         return;
       }
       const preview = calculateCodeDiscount(result, items, baseForValidate);
@@ -419,7 +415,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         return;
       }
       setValidatedDiscount(result);
-      resetPayments();
     } catch (err) {
       setValidatedDiscount(null);
       toast.error(err instanceof Error ? err.message : "Código de descuento inválido");
@@ -441,35 +436,15 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     return { netAmount: roundedNet, taxAmount: total - roundedNet };
   }, [showTaxBreakdown, total, taxRate]);
 
-  const paidAmount = useMemo(
-    () => payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0),
-    [payments],
-  );
-  const remaining = Math.max(0, total - paidAmount);
-  const overpaid = Math.max(0, paidAmount - total);
 
   const canPayExistingOrder = Boolean(
     existingOrderId &&
       existingOrder &&
       (existingOrder.payment_status === "PENDING" || existingOrder.payment_status === "PARTIAL"),
   );
-  const cashPayments = payments.filter((p) => {
-    const method = paymentMethods?.find((m) => m.id === p.payment_method_id);
-    return method?.payment_type === "CASH";
-  });
-  const cashReceivedTotal = cashPayments.reduce(
-    (sum, p) => sum + (parseInt(p.cash_received || "0", 10) || 0),
-    0,
-  );
-  const cashPaidTotal = cashPayments.reduce(
-    (sum, p) => sum + (parseFloat(p.amount) || 0),
-    0,
-  );
-  const change = cashReceivedTotal > cashPaidTotal ? cashReceivedTotal - cashPaidTotal : 0;
 
   const isStaleCashRegister = isBlockingStaleCashRegister(currentCashRegister);
   const chargeableRegister = usableOpenCashRegister(currentCashRegister);
-  const cashRegisterMissing = payments.length > 0 && !chargeableRegister;
   const staleMessage = cashRegisterStaleMessage(currentCashRegister);
 
   const posPaymentMethods = useMemo(
@@ -477,25 +452,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     [paymentMethods],
   );
 
-  function addPayment() {
-    const firstMethod = posPaymentMethods[0];
-    setPayments((prev) => [
-      ...prev,
-      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, payment_method_id: firstMethod?.id ?? "", amount: remaining.toFixed(0) },
-    ]);
-  }
-
-  function removePayment(id: string) {
-    setPayments((prev) => prev.filter((p) => p.id !== id));
-  }
-
-  function updatePayment(id: string, patch: Partial<PaymentLine>) {
-    setPayments((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-  }
-
-  function resetPayments() {
-    setPayments([]);
-  }
 
   function resetDelivery() {
     setDeliveryMode("pickup");
@@ -510,7 +466,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     setDeliveryCost(fee > 0 ? String(Math.round(fee)) : "");
   }
 
-  async function handleSaveExistingOrder(redirectToPay: boolean) {
+  async function handleSaveExistingOrder(
+    redirectToPay: boolean,
+    pays: SheetPaymentLine[] = [],
+    summary?: PaymentSummary,
+  ) {
     if (!existingOrderId || saving) return;
     if (items.length === 0) {
       toast.error("La orden debe tener al menos un producto.");
@@ -545,7 +505,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       }
 
       if (redirectToPay) {
-        await processExistingOrderPayments(existingOrderId);
+        await processExistingOrderPayments(existingOrderId, pays, summary);
         return;
       }
 
@@ -553,6 +513,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       setRemovedOrderProductIds([]);
       setDiscountCode("");
       setValidatedDiscount(null);
+      toast.success(`${order.order_type === "ORDER" ? "Orden" : "Cuenta"} ${orderLabel(order)} actualizada.`);
       onOrderRegistered?.(order.order_type === "ORDER" ? "ORDER" : "SALE");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error al actualizar la orden");
@@ -561,7 +522,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     }
   }
 
-  async function processExistingOrderPayments(orderId: string) {
+  async function processExistingOrderPayments(
+    orderId: string,
+    payments: SheetPaymentLine[],
+    summary?: PaymentSummary,
+  ) {
     if (isStaleCashRegister) {
       toast.error(staleMessage);
       return;
@@ -612,10 +577,9 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
 
       const updated = await fetchOrder(orderId);
-      onPostSaleOrder?.(updated, [...items]);
+      onPostSaleOrder?.(updated, [...items], summary);
       clear();
       setRemovedOrderProductIds([]);
-      resetPayments();
       setSelectedClient(null);
       setDiscountCode("");
       setValidatedDiscount(null);
@@ -626,7 +590,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     }
   }
 
-  async function handleRegister() {
+  async function handleRegister(payments: SheetPaymentLine[] = [], summary?: PaymentSummary) {
     if (items.length === 0 || saving) return;
     if (existingOrderId) {
       await handleSaveExistingOrder(false);
@@ -727,7 +691,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         queryClient.invalidateQueries({ queryKey: ["open-accounts"] });
         queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
         clear();
-        resetPayments();
         setSelectedClient(null);
         setDiscountCode("");
         setValidatedDiscount(null);
@@ -762,9 +725,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         // delegar el modal de comprobantes al padre.
         queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-        onPostSaleOrder?.(order, [...items]);
+        onPostSaleOrder?.(order, [...items], summary);
         clear();
-        resetPayments();
         setSelectedClient(null);
         setDiscountCode("");
         setValidatedDiscount(null);
@@ -776,11 +738,18 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       clear();
-      resetPayments();
       setSelectedClient(null);
       setDiscountCode("");
       setValidatedDiscount(null);
       resetDelivery();
+      // Sin pago no hay cobro: se avisa que quedó guardada y dónde encontrarla.
+      toast.success(
+        orderType === "ORDER"
+          ? isWaiter
+            ? `Pedido ${orderLabel(order)} guardado.`
+            : `Orden ${orderLabel(order)} guardada.`
+          : `Cuenta abierta ${orderLabel(order)} guardada, sin cobrar. Cóbrala desde Cuentas.`,
+      );
       onOrderRegistered?.(orderType === "AGREEMENT" ? "SALE" : orderType);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -816,7 +785,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         toast.warning(
           `Código válido (${result.discount.name}). El monto de este tipo se confirma al registrar la venta.`,
         );
-        resetPayments();
         return;
       }
       const preview = calculateCodeDiscount(result, items, baseForValidate);
@@ -828,7 +796,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         return;
       }
       setValidatedDiscount(result);
-      resetPayments();
     } catch (err) {
       setValidatedDiscount(null);
       toast.error(err instanceof Error ? err.message : "Código de descuento inválido");
@@ -852,15 +819,27 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
 
   const willBeOrder = !existingOrderId && defaultOrderType === "ORDER";
 
+  // Se puede cobrar en una venta nueva (no orden ni mesero) o en una cuenta pendiente.
+  const canCharge = !isWaiter && (existingOrderId ? canPayExistingOrder : defaultOrderType !== "ORDER");
+
   const canRegister = existingOrderId
     ? items.length > 0 && !saving
-    : items.length > 0 &&
-      !saving &&
-      !cashRegisterMissing &&
-      !isStaleCashRegister &&
-      (payments.length === 0 || paidAmount >= total);
+    : items.length > 0 && !saving && !isStaleCashRegister;
 
-  const hasPendingPayment = payments.length > 0 && paidAmount < total;
+  const chargeBlockedReason = isStaleCashRegister
+    ? staleMessage
+    : !chargeableRegister
+      ? "Debes abrir una caja antes de cobrar."
+      : null;
+
+  async function handleSheetConfirm(lines: SheetPaymentLine[], summary: PaymentSummary) {
+    if (existingOrderId) {
+      await handleSaveExistingOrder(true, lines, summary);
+    } else {
+      await handleRegister(lines, summary);
+    }
+    setSheetOpen(false);
+  }
 
   function renderClientField({ showCloseButton = false }: { showCloseButton?: boolean } = {}) {
     return (
@@ -1007,14 +986,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     if (defaultOrderType === "ORDER") {
       return { label: "Nueva orden", icon: ClipboardList, color: "text-primary bg-primary/10" };
     }
-    if (payments.length > 0) {
-      return { label: "Venta al contado", icon: Receipt, color: "text-primary bg-primary/10" };
-    }
     if (isWaiter) {
       return { label: "Nuevo pedido", icon: ClipboardList, color: "text-primary bg-primary/10" };
     }
     return { label: "Nueva venta", icon: Receipt, color: "text-primary bg-primary/10" };
-  }, [existingOrderId, existingOrder, defaultOrderType, payments.length, isWaiter]);
+  }, [existingOrderId, existingOrder, defaultOrderType, isWaiter]);
 
   const ModeIcon = modeConfig.icon;
 
@@ -1559,141 +1535,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                 )}
               </div>
 
-              {!isWaiter && (!existingOrderId || canPayExistingOrder) && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                      <Banknote className="h-3 w-3" />
-                      Pagos
-                    </label>
-                    {payments.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        onClick={addPayment}
-                      >
-                        <Plus className="mr-1 h-3 w-3" />
-                        Otro pago
-                      </Button>
-                    )}
-                  </div>
-                  {payments.length === 0 && (
-                    <Button type="button" onClick={addPayment} className="w-full">
-                      <Plus className="mr-1.5 h-4 w-4" />
-                      Agregar pago
-                    </Button>
-                  )}
-
-                  {payments.length > 0 && (
-                    <div className="flex flex-col gap-2">
-                      {payments.map((payment) => {
-                        const method = paymentMethods?.find((m) => m.id === payment.payment_method_id);
-                        const isCash = method?.payment_type === "CASH";
-                        return (
-                          <div
-                            key={payment.id}
-                            className="flex flex-col gap-2 rounded-lg bg-background p-2.5"
-                          >
-                            <div className="flex items-end gap-2">
-                              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">Método</label>
-                                <div className="relative">
-                                  <select
-                                    value={payment.payment_method_id}
-                                    onChange={(e) =>
-                                      updatePayment(payment.id, {
-                                        payment_method_id: e.target.value,
-                                        cash_received: undefined,
-                                      })
-                                    }
-                                    className="h-8 w-full appearance-none rounded-lg border border-border/60 bg-background pl-2 pr-7 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                  >
-                                    {posPaymentMethods.map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        {paymentTypeLabel(m.payment_type) || m.name || m.payment_type}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                                </div>
-                              </div>
-                              <div className="flex w-24 flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">Pago</label>
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  step="1"
-                                  value={payment.amount ? Math.round(parseFloat(payment.amount)).toString() : ""}
-                                  onChange={(e) =>
-                                    updatePayment(payment.id, { amount: e.target.value })
-                                  }
-                                  placeholder="0"
-                                  className="h-8 text-xs tabular-nums"
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => removePayment(payment.id)}
-                                aria-label="Quitar pago"
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-danger"
-                              >
-                                <X className="h-4 w-4" />
-                              </button>
-                            </div>
-                            {isCash && (
-                              <div className="flex flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">
-                                  Efectivo recibido
-                                </label>
-                                <Input
-                                  value={payment.cash_received ? formatCLP(parseInt(payment.cash_received || "0", 10) || 0) : ""}
-                                  onChange={(e) =>
-                                    updatePayment(payment.id, {
-                                      cash_received: e.target.value.replace(/[^0-9]/g, ""),
-                                    })
-                                  }
-                                  placeholder="0"
-                                  className="h-8 text-xs tabular-nums"
-                                  inputMode="numeric"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {payments.length > 0 && (
-                    <div className="flex flex-col gap-0.5 text-xs">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Pagado</span>
-                        <span className="tabular-nums">{formatCLP(paidAmount)}</span>
-                      </div>
-                      {remaining > 0 && (
-                        <div className="flex items-center justify-between font-medium text-amber-700">
-                          <span>Pendiente</span>
-                          <span className="tabular-nums">{formatCLP(remaining)}</span>
-                        </div>
-                      )}
-                      {overpaid > 0 && (
-                        <div className="flex items-center justify-between font-medium text-emerald-700">
-                          <span>Sobrepago / vuelto</span>
-                          <span className="tabular-nums">{formatCLP(overpaid)}</span>
-                        </div>
-                      )}
-                      {change > 0 && (
-                        <div className="flex items-center justify-between font-medium text-emerald-700">
-                          <span>Vuelto efectivo</span>
-                          <span className="tabular-nums">{formatCLP(change)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           </>
         )}
@@ -1708,8 +1549,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
             </a>
           </div>
         )}
-        {((!existingOrderId && cashRegisterMissing) || (canPayExistingOrder && !chargeableRegister)) &&
-          !isStaleCashRegister && (
+        {canCharge && !chargeableRegister && !isStaleCashRegister && items.length > 0 && (
           <p className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700">
             Debes abrir una caja antes de cobrar.
           </p>
@@ -1720,11 +1560,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
             <span className="font-medium text-foreground">
               {cashRegisterChargeLabel(chargeableRegister)}
             </span>
-          </p>
-        )}
-        {hasPendingPayment && (
-          <p className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700">
-            Faltan {formatCLP(remaining)} para completar el pago.
           </p>
         )}
 
@@ -1779,46 +1614,58 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
           </div>
         </div>
 
-        {existingOrderId ? (
+        {canCharge ? (
           <div className="flex flex-col gap-2">
-            {payments.length > 0 ? (
-              <Button
-                size="lg"
-                disabled={saving || isStaleCashRegister || (payments.length > 0 && !chargeableRegister)}
-                isLoading={saving}
-                onClick={() => handleSaveExistingOrder(true)}
-                className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {saving ? "Guardando…" : canPayExistingOrder ? `Pagar ${formatCLP(total)}` : "Guardar y pagar"}
-              </Button>
-            ) : (
-              <Button
-                size="lg"
-                disabled={saving}
-                isLoading={saving}
-                onClick={() => handleSaveExistingOrder(false)}
-                className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {saving ? "Guardando…" : "Actualizar orden"}
-              </Button>
-            )}
+            <Button
+              size="lg"
+              disabled={items.length === 0 || saving || isStaleCashRegister}
+              isLoading={saving && sheetOpen}
+              onClick={() => setSheetOpen(true)}
+              data-testid="pos-charge"
+              className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {`Cobrar ${formatCLP(total)}`}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!canRegister}
+              isLoading={saving && !sheetOpen}
+              onClick={() => (existingOrderId ? handleSaveExistingOrder(false) : handleRegister())}
+              data-testid="pos-save-open-account"
+              className="h-11 text-sm font-medium"
+            >
+              {existingOrderId ? "Guardar cambios sin cobrar" : "Dejar como cuenta abierta"}
+            </Button>
           </div>
+        ) : existingOrderId ? (
+          <Button
+            size="lg"
+            disabled={saving}
+            isLoading={saving}
+            onClick={() => handleSaveExistingOrder(false)}
+            className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {saving ? "Guardando…" : "Actualizar orden"}
+          </Button>
         ) : (
-          <Button size="lg" disabled={!canRegister} isLoading={saving} onClick={handleRegister} className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">
-            {saving ? (
-              isWaiter || payments.length === 0 ? "Guardando…" : "Cobrando…"
-            ) : defaultOrderType === "ORDER" ? (
-              "Guardar orden"
-            ) : isWaiter ? (
-              "Guardar pedido"
-            ) : payments.length > 0 ? (
-              `Cobrar ${formatCLP(total)}`
-            ) : (
-              "Guardar venta"
-            )}
+          <Button size="lg" disabled={!canRegister} isLoading={saving} onClick={() => handleRegister()} className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+            {saving ? "Guardando…" : isWaiter ? "Guardar pedido" : "Guardar orden"}
           </Button>
         )}
       </div>
+
+      {canCharge && (
+        <PaymentSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          total={total}
+          methods={posPaymentMethods}
+          blockedReason={chargeBlockedReason}
+          chargeLabel={chargeableRegister ? cashRegisterChargeLabel(chargeableRegister) : null}
+          busy={saving}
+          onConfirm={handleSheetConfirm}
+        />
+      )}
 
       {createModalOpen && (
         <CustomerCreateModal
