@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MotionGlobalConfig } from "framer-motion";
 import type { PosProduct } from "@/lib/api/types";
 import { useCartStore, type CartItem } from "@/lib/store/cart";
 import { formatCLP } from "@/lib/utils";
@@ -43,6 +44,10 @@ function renderCart() {
 
 const totalRow = () => screen.getByText("Total").parentElement as HTMLElement;
 
+// Sin animaciones: happy-dom cancela las de salida del modal al limpiar y las
+// reporta como rechazos no manejados.
+MotionGlobalConfig.skipAnimations = true;
+
 describe("CartPanel del POS", () => {
   beforeEach(() => {
     window.localStorage.setItem("frig.token", "tok");
@@ -78,5 +83,21 @@ describe("CartPanel del POS", () => {
     renderCart();
     fireEvent.click(screen.getByRole("button", { name: "Quitar Smash Burger" }));
     expect(useCartStore.getState().items).toHaveLength(0);
+  });
+
+  it("en venta el botón principal es Cobrar y la cuenta abierta es una opción aparte", () => {
+    renderCart();
+    expect(screen.getByTestId("pos-charge").textContent).toContain(`Cobrar ${formatCLP((7900 + 1000) * 2)}`);
+    expect(screen.getByTestId("pos-save-open-account").textContent).toBe("Dejar como cuenta abierta");
+    expect(screen.queryByText("Guardar venta")).toBeNull();
+  });
+
+  it("Cobrar abre la pantalla de cobro con el total y avisa si no hay caja", async () => {
+    renderCart();
+    fireEvent.click(screen.getByTestId("pos-charge"));
+    const sheet = await screen.findByTestId("pos-payment-sheet");
+    expect(within(sheet).getByTestId("pos-payment-total").textContent).toBe(formatCLP((7900 + 1000) * 2));
+    expect(within(sheet).getByRole("alert").textContent).toContain("abrir una caja");
+    expect((within(sheet).getByTestId("pos-payment-confirm") as HTMLButtonElement).disabled).toBe(true);
   });
 });

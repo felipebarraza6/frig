@@ -206,12 +206,12 @@ export default function PosQuickActions({
               type="button"
               onClick={() => setActiveType(action.id)}
               title={TYPE_LABELS[action.type]}
-              className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground min-h-[40px]"
+              className="relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 min-h-11 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Icon className="h-[18px] w-[18px] shrink-0" />
               <span className="truncate px-0.5">{TYPE_LABELS_SHORT[action.type]}</span>
               {count > 0 && (
-                <span className="absolute right-0.5 top-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[8px] font-semibold text-white">
+                <span className="absolute right-0.5 top-0 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
                   {count > 99 ? "99+" : count}
                 </span>
               )}
