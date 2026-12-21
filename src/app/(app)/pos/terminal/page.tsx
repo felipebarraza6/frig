@@ -453,6 +453,16 @@ export default function PosPage() {
     Math.max(0, cartSubtotal(s.items) - cartDiscountTotal(s.items)),
   );
   const clearCart = useCartStore((s) => s.clear);
+  // Unidades de cada producto que ya van en la cuenta: la tarjeta lo muestra
+  // para que el toque tenga respuesta aunque la cuenta esté cerrada (celular).
+  const cartItemsForBadges = useCartStore((s) => s.items);
+  const inCartByProduct = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of cartItemsForBadges) {
+      map.set(item.product.id, (map.get(item.product.id) ?? 0) + item.quantity);
+    }
+    return map;
+  }, [cartItemsForBadges]);
 
   const { data: products, isLoading: productsLoading, error: productsError } =
     useProducts();
@@ -762,6 +772,11 @@ export default function PosPage() {
     const saved = window.localStorage.getItem(CATALOG_VIEW_KEY);
     return saved === "photo" || saved === "compact" || saved === "row" ? saved : null;
   });
+  // Prototipo: categorías arriba (chips) también en escritorio, para dar al
+  // catálogo el ancho del riel lateral.
+  const [categoriesOnTop] = useState(
+    () => typeof window !== "undefined" && window.localStorage.getItem("frig.pos.categories") === "top",
+  );
   function chooseCatalogView(view: CatalogView) {
     setCatalogViewPref(view);
     try {
@@ -1327,7 +1342,7 @@ export default function PosPage() {
 
         ) : (
         <div className="flex h-full">
-          <aside className="hidden h-full w-[180px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3 xl:flex">
+          <aside className={cn("hidden h-full w-[180px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3", !categoriesOnTop && "xl:flex")}>
             <div className="relative mb-3">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -1419,7 +1434,7 @@ export default function PosPage() {
           </aside>
 
           <div className="flex h-full min-w-0 flex-1 flex-col">
-            <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 bg-muted/20 p-2 sm:px-3 xl:hidden">
+            <div className={cn("flex shrink-0 flex-col gap-2 border-b border-border/60 bg-muted/20 p-2 sm:px-3", !categoriesOnTop && "xl:hidden")}>
               {isWaiter && selectedTable && (
                 <div className="flex items-center gap-2">
                   <button
@@ -1535,7 +1550,7 @@ export default function PosPage() {
             </div>
 
             {isWaiter && selectedTable && (
-              <div className="hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2 xl:flex">
+              <div className={cn("hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2", !categoriesOnTop && "xl:flex")}>
                 <button
                   type="button"
                   onClick={goToWaiterTablesView}
@@ -1692,6 +1707,7 @@ export default function PosPage() {
                     <ProductCard
                       key={product.id}
                       variant={catalogView}
+                      inCart={inCartByProduct.get(product.id) ?? 0}
                       product={product}
                       recipe={recipesByProductId.get(product.id)}
                       ingredients={ingredientsByRecipeId.get(

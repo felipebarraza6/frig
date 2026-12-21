@@ -18,6 +18,20 @@ interface ProductCardProps {
    * más baja (minimarket). row: fila tipo lista con nombre, stock y precio.
    */
   variant?: CatalogView;
+  /** Unidades de este producto que ya van en la cuenta. */
+  inCart?: number;
+}
+
+function InCartBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      className="absolute right-1.5 top-1.5 z-10 inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-bold tabular-nums text-primary-foreground shadow-sm"
+      aria-label={`${count} en la cuenta`}
+    >
+      {count}
+    </span>
+  );
 }
 
 export type CatalogView = "photo" | "compact" | "row";
@@ -136,7 +150,7 @@ function ProductImage({ product }: { product: PosProduct }) {
   );
 }
 
-function ProductCardRaw({ product, recipe, ingredients, onClick, onKeyDown, variant = "photo" }: ProductCardProps) {
+function ProductCardRaw({ product, recipe, ingredients, onClick, onKeyDown, variant = "photo", inCart = 0 }: ProductCardProps) {
   // Sin módulo Inventario no hay control de stock: se oculta el badge y
   // el producto nunca queda bloqueado por cantidad.
   const inventoryEnabled = useIsModuleEnabledFromConfig("inventory");
@@ -164,7 +178,7 @@ function ProductCardRaw({ product, recipe, ingredients, onClick, onKeyDown, vari
           aria-hidden
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary transition-colors group-hover:bg-primary group-hover:text-primary-foreground group-disabled:bg-muted group-disabled:text-muted-foreground"
         >
-          <Plus className="h-4 w-4" />
+          {inCart > 0 ? <span className="text-sm font-bold tabular-nums">{inCart}</span> : <Plus className="h-4 w-4" />}
         </span>
       </button>
     );
@@ -177,9 +191,10 @@ function ProductCardRaw({ product, recipe, ingredients, onClick, onKeyDown, vari
         disabled={disabled}
         onClick={() => onClick(product)}
         aria-label={label}
-        className="group flex min-h-[88px] w-full flex-col justify-between gap-2 rounded-xl border border-border/50 bg-background p-3 text-left transition-colors hover:border-primary/30 hover:bg-primary/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-primary/[0.06] disabled:cursor-not-allowed disabled:opacity-55"
+        className="group relative flex min-h-[88px] w-full flex-col justify-between gap-2 rounded-xl border border-border/50 bg-background p-3 text-left transition-colors hover:border-primary/30 hover:bg-primary/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-primary/[0.06] disabled:cursor-not-allowed disabled:opacity-55"
       >
-        <span className="flex items-start gap-2">
+        <InCartBadge count={inCart} />
+        <span className={cn("flex items-start gap-2", inCart > 0 && "pr-6")}>
           <Thumb product={product} className="h-9 w-9" />
           <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground">{product.name}</span>
         </span>
@@ -201,12 +216,13 @@ function ProductCardRaw({ product, recipe, ingredients, onClick, onKeyDown, vari
       whileTap={disabled ? undefined : { scale: 0.97 }}
       transition={{ type: "spring", stiffness: 500, damping: 20 }}
       className={cn(
-        "group flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-background p-3 transition-all",
+        "group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-background p-3 transition-all",
         "shadow-none hover:-translate-y-0.5 hover:border-primary/25 hover:bg-primary/[0.02] hover:shadow-sm",
         "aria-disabled:cursor-not-allowed aria-disabled:hover:translate-y-0 aria-disabled:hover:border-border/60 aria-disabled:hover:shadow-none aria-disabled:hover:bg-background",
         disabled ? "border-border/40" : "border-border/50",
       )}
     >
+      <InCartBadge count={inCart} />
       <ProductImage product={product} />
 
       <div
