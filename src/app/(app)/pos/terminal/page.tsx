@@ -53,6 +53,10 @@ import {
 import { useBranchRecipeMaps } from "@/lib/hooks/useBranchRecipeMaps";
 import { fetchCombo } from "@/lib/api/combos";
 import { findExactCodeMatch, matchesPosProductQuery } from "@/lib/pos/product-search";
+import { cartQuantityOf, createProductUrl, resolveScan } from "@/lib/pos/scan-add";
+import { playScanBeep, useScanMode } from "@/lib/pos/scan-mode";
+import { useScannerListener } from "@/lib/pos/use-scanner-listener";
+import { ScanModeToggle } from "@/components/pos/scan-mode-toggle";
 import {
   fetchPublicCatalogs,
   fetchPublicMenuBySlug,
@@ -78,7 +82,7 @@ import { fetchTables } from "@/lib/api/tables";
 import { useCartStore, type CartItemModifier, type CartItem, cartSubtotal, cartDiscountTotal } from "@/lib/store/cart";
 import type { PosProduct, YggdraSchemas } from "@/lib/api/types";
 import { formatCLP, cn } from "@/lib/utils";
-import { useToast } from "@/lib/store/toast";
+import { useToast, useToastStore } from "@/lib/store/toast";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useLiveRefetchInterval } from "@/lib/hooks/useLiveRefetchInterval";
@@ -787,6 +791,58 @@ export default function PosPage() {
     [products, allowedProductTypes, allowedProductIds, handleAddProduct],
   );
 
+  // Modo escáner: ráfagas del lector en cualquier parte de la pantalla.
+  const { scanMode, setScanMode, scanBeep, setScanBeep } = useScanMode();
+  const handleScan = useCallback(
+    (code: string) => {
+      if (!products) {
+        useToastStore.getState().addToast({ message: "Cargando catálogo… vuelve a escanear en un momento.", variant: "info" });
+        return;
+      }
+      const candidates = products.filter((p) => {
+        const productType = p.product_type?.toUpperCase();
+        if (productType && allowedProductTypes.size > 0 && !allowedProductTypes.has(productType)) {
+          return false;
+        }
+        if (allowedProductIds && !allowedProductIds.has(p.id)) return false;
+        return true;
+      });
+      const resolution = resolveScan(candidates, code);
+      if (resolution.status === "not_found") {
+        if (scanBeep) playScanBeep("error");
+        useToastStore.getState().addToast({
+          message: "Producto no encontrado: " + resolution.code,
+          variant: "error",
+          duration: 10000,
+          action: {
+            label: "Crear producto",
+            onClick: () => window.open(createProductUrl(resolution.code), "_blank", "noopener"),
+          },
+        });
+        return;
+      }
+      const { product } = resolution;
+      const hasModifiers =
+        !!productModifierGroups &&
+        getModifierGroupsForProduct(product.id, productModifierGroups).length > 0;
+      const before = cartQuantityOf(useCartStore.getState().items, product.id);
+      handleAddProduct(product);
+      const after = cartQuantityOf(useCartStore.getState().items, product.id);
+      if (hasModifiers) {
+        if (scanBeep) playScanBeep("ok");
+        useToastStore.getState().addToast({ message: product.name + ": elige las opciones", variant: "info", duration: 2500 });
+      } else if (after > before) {
+        if (scanBeep) playScanBeep("ok");
+        useToastStore.getState().addToast({ message: product.name + " agregado (x" + after + ")", variant: "success", duration: 1800 });
+      } else {
+        if (scanBeep) playScanBeep("error");
+        useToastStore.getState().addToast({ message: "Sin stock disponible: " + product.name, variant: "warning", duration: 3000 });
+      }
+    },
+    [products, allowedProductTypes, allowedProductIds, productModifierGroups, handleAddProduct, scanBeep],
+  );
+  useScannerListener({ enabled: scanMode, onScan: handleScan });
+
   function handleConfirmModifiers(modifiers: CartItemModifier[]) {
     if (modifierProduct) {
       addItem(modifierProduct, { modifiers });
@@ -997,6 +1053,16 @@ export default function PosPage() {
               </>
             )}
           </button>
+
+          {/* Modo escáner: preferencia por dispositivo, activado por defecto */}
+          {!isWaiter && (
+            <ScanModeToggle
+              scanMode={scanMode}
+              onScanModeChange={setScanMode}
+              scanBeep={scanBeep}
+              onScanBeepChange={setScanBeep}
+            />
+          )}
 
           {/* Mapa mesas */}
           {showTables && !isWaiter && (
