@@ -461,7 +461,7 @@ export function PostSaleModal({ order, items, payment, branchName, stationId, on
             </div>
             <Button
               variant="outline"
-              className="h-auto w-full justify-start gap-3 py-3"
+              className="h-auto w-full justify-start gap-3 whitespace-normal py-3 text-left"
               onClick={() => void handlePrintThermal()}
               isLoading={printingThermal}
             >
@@ -505,7 +505,7 @@ export function PostSaleModal({ order, items, payment, branchName, stationId, on
 
             <Button
               variant="outline"
-              className="h-auto justify-start gap-3 py-3"
+              className="h-auto justify-start gap-3 whitespace-normal py-3 text-left"
               onClick={() => handleDownloadBoleta(pdfFormat)}
               isLoading={downloadingPdf === pdfFormat}
             >
@@ -536,7 +536,7 @@ export function PostSaleModal({ order, items, payment, branchName, stationId, on
 
             <Button
               variant="outline"
-              className="h-auto justify-start gap-3 py-3"
+              className="h-auto justify-start gap-3 whitespace-normal py-3 text-left"
               onClick={handleDownloadTicket}
               isLoading={downloadingTxt}
             >
@@ -549,7 +549,7 @@ export function PostSaleModal({ order, items, payment, branchName, stationId, on
 
             <Button
               variant="outline"
-              className="h-auto justify-start gap-3 py-3"
+              className="h-auto justify-start gap-3 whitespace-normal py-3 text-left"
               onClick={handlePrintTicket}
               isLoading={printingTicket}
             >

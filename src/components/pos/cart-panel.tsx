@@ -1107,14 +1107,14 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                               ))}
                             </div>
                           )}
-                          <div className="mt-1.5">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                             {editingNotesItemId === item.id ? (
                               <motion.div
                                 initial={{ opacity: 0, height: 0 }}
                                 animate={{ opacity: 1, height: "auto" }}
                                 exit={{ opacity: 0, height: 0 }}
                                 transition={{ duration: 0.15 }}
-                                className="overflow-hidden"
+                                className="w-full overflow-hidden"
                               >
                                 <div className="rounded-lg border border-primary/20 bg-primary/5 p-2">
                                   <textarea
@@ -1180,11 +1180,67 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                                   setDraftNotes("");
                                   setEditingNotesItemId(item.id);
                                 }}
-                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                                className="inline-flex min-h-8 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary"
                               >
                                 <Pencil className="h-3 w-3" />
                                 Agregar nota
                               </button>
+                            )}
+                            {!item.notes?.includes("Parte de combo") && (
+                              <div className="flex items-center gap-1">
+                                {editingDiscountItemId === item.id ? (
+                                  <>
+                                    <Input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step="1"
+                                      defaultValue={item.discountPercentage || ""}
+                                      autoFocus
+                                      aria-label={`Descuento % de ${item.product.name}`}
+                                      className="h-7 w-14 text-[11px] tabular-nums"
+                                      onBlur={(e) => {
+                                        const raw = parseFloat(e.target.value);
+                                        const pct = Number.isFinite(raw)
+                                          ? Math.max(0, Math.min(100, raw))
+                                          : 0;
+                                        setItemDiscount(item.id, pct);
+                                        setEditingDiscountItemId(null);
+                                        if (validatedDiscount) {
+                                          setValidatedDiscount(null);
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          (e.target as HTMLInputElement).blur();
+                                        }
+                                        if (e.key === "Escape") {
+                                          setEditingDiscountItemId(null);
+                                        }
+                                      }}
+                                    />
+                                    <span className="text-[10px] text-muted-foreground">%</span>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingDiscountItemId(item.id)}
+                                    className={cn(
+                                      "inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors",
+                                      item.discountPercentage > 0
+                                        ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
+                                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                                    )}
+                                    title="Descuento por línea"
+                                    aria-label={`Editar descuento de ${item.product.name}`}
+                                  >
+                                    <Percent className="h-3 w-3" />
+                                    {item.discountPercentage > 0
+                                      ? `${item.discountPercentage}%`
+                                      : "Desc."}
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
                         </div>
@@ -1222,62 +1278,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                               <Trash2 className="h-3 w-3" />
                             </button>
                           </div>
-                          {!item.notes?.includes("Parte de combo") && (
-                            <div className="flex items-center gap-1">
-                              {editingDiscountItemId === item.id ? (
-                                <>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    max={100}
-                                    step="1"
-                                    defaultValue={item.discountPercentage || ""}
-                                    autoFocus
-                                    aria-label={`Descuento % de ${item.product.name}`}
-                                    className="h-7 w-14 text-[11px] tabular-nums"
-                                    onBlur={(e) => {
-                                      const raw = parseFloat(e.target.value);
-                                      const pct = Number.isFinite(raw)
-                                        ? Math.max(0, Math.min(100, raw))
-                                        : 0;
-                                      setItemDiscount(item.id, pct);
-                                      setEditingDiscountItemId(null);
-                                      if (validatedDiscount) {
-                                        setValidatedDiscount(null);
-                                      }
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        (e.target as HTMLInputElement).blur();
-                                      }
-                                      if (e.key === "Escape") {
-                                        setEditingDiscountItemId(null);
-                                      }
-                                    }}
-                                  />
-                                  <span className="text-[10px] text-muted-foreground">%</span>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingDiscountItemId(item.id)}
-                                  className={cn(
-                                    "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                                    item.discountPercentage > 0
-                                      ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
-                                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                                  )}
-                                  title="Descuento por línea"
-                                  aria-label={`Editar descuento de ${item.product.name}`}
-                                >
-                                  <Percent className="h-3 w-3" />
-                                  {item.discountPercentage > 0
-                                    ? `${item.discountPercentage}%`
-                                    : "Desc."}
-                                </button>
-                              )}
-                            </div>
-                          )}
                         </div>
                       </div>
                     </motion.li>
@@ -1286,7 +1286,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               </ul>
             </div>
 
-            <div className="flex shrink-0 flex-col gap-3 overflow-y-auto border-t border-border/60 bg-muted/10 p-4 max-h-[42vh]">
+            <div className="flex shrink-0 flex-col gap-2 overflow-y-auto border-t border-border/60 bg-muted/10 px-4 py-3 max-h-[38vh]">
               {willBeOrder || existingOrderId ? (
                 renderClientField()
               ) : selectedClient ? (
@@ -1308,7 +1308,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               ) : showClientSection ? (
                 renderClientField({ showCloseButton: true })
               ) : (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5">
                   <span
                     className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground"
                     data-testid="pos-consumidor-final"
@@ -1440,7 +1440,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                   <button
                     type="button"
                     onClick={() => setShowDiscountSection(true)}
-                    className="inline-flex items-center gap-1.5 self-start text-[11px] font-medium text-primary hover:underline"
+                    className="inline-flex min-h-8 items-center gap-1.5 self-start text-xs font-medium text-primary hover:underline"
                   >
                     <Tag className="h-3 w-3" />
                     {validatedDiscount?.discount

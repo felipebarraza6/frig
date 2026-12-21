@@ -1687,7 +1687,7 @@ export default function PosPage() {
         hideCloseButton
         size="full"
         containerClassName="z-50 items-end justify-end sm:hidden"
-        className="h-[90dvh] max-h-[92dvh] rounded-t-3xl border-0 pb-[env(safe-area-inset-bottom)]"
+        className="h-[92dvh] max-h-[92dvh] w-full max-w-full rounded-t-3xl border-0 pb-[env(safe-area-inset-bottom)]"
       >
         <div className="flex shrink-0 justify-center py-2.5">
           <div className="h-1.5 w-12 rounded-full bg-muted-foreground/30" />

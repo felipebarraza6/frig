@@ -320,7 +320,7 @@ export function PaymentSheet({
             </p>
           ) : !split ? (
             <>
-              <div role="radiogroup" aria-label="Método de pago" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div role="radiogroup" aria-label="Método de pago" className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
                 {methods.map((m) => {
                   const selected = m.id === methodId;
                   return (
