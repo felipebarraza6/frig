@@ -33,6 +33,7 @@ import {
   Settings2,
   Package,
   Image as ImageIcon,
+  MoreHorizontal,
   LayoutGrid,
   List as ListIcon,
 } from "lucide-react";
@@ -41,6 +42,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import CartPanel from "@/components/pos/cart-panel";
 import { ProductCard, type CatalogView } from "@/components/pos/product-card";
+import { isTypingTarget } from "@/lib/keyboard";
 import { ProductCardSkeletonGrid } from "@/components/pos/product-card-skeleton";
 import { PostSaleModal } from "@/components/pos/post-sale-modal";
 import type { PaymentSummary } from "@/components/pos/payment-sheet";
@@ -772,11 +774,37 @@ export default function PosPage() {
     const saved = window.localStorage.getItem(CATALOG_VIEW_KEY);
     return saved === "photo" || saved === "compact" || saved === "row" ? saved : null;
   });
-  // Prototipo: categorías arriba (chips) también en escritorio, para dar al
-  // catálogo el ancho del riel lateral.
-  const [categoriesOnTop] = useState(
-    () => typeof window !== "undefined" && window.localStorage.getItem("frig.pos.categories") === "top",
-  );
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function onPointer(e: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
+  // "/" lleva al buscador visible del catálogo (fuera de un campo de texto).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      const input = ["pos-catalog-search", "pos-catalog-search-mobile"]
+        .map((id) => document.getElementById(id) as HTMLInputElement | null)
+        .find((el) => el && el.offsetParent !== null);
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   function chooseCatalogView(view: CatalogView) {
     setCatalogViewPref(view);
     try {
@@ -1032,8 +1060,11 @@ export default function PosPage() {
       ) ?? 0,
     [existingOrder],
   );
-  const displayCartTotal = cartTotal + existingOrderTotal;
-  const displayItemCount = itemCount + existingItemCount;
+  // Al abrir una cuenta, sus productos se cargan en el carrito: entonces el
+  // total del carrito ya los incluye y sumar el de la orden lo duplicaba.
+  const cartHasOrderLines = useCartStore((s) => s.items.some((i) => i.orderProductId != null));
+  const displayCartTotal = cartHasOrderLines ? cartTotal : cartTotal + existingOrderTotal;
+  const displayItemCount = cartHasOrderLines ? itemCount : itemCount + existingItemCount;
   // Verbo de la barra fija en celular: el mesero y las órdenes no cobran.
   const mobileCheckoutVerb = isWaiter
     ? "Ver pedido"
@@ -1134,44 +1165,104 @@ export default function PosPage() {
             </button>
           )}
 
-          {/* Inventario: stock actual y mermas/movimientos manuales (configurable).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {inventoryEnabled && effectiveConfig.inventory_movements && !isWaiter && (
-            <button
-              type="button"
-              onClick={() => setInventoryOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:inline-flex"
-              title="Inventario"
-            >
-              <Package className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Inventario</span>
-            </button>
-          )}
-
-          {/* Ajustes de la estación (solo owner/admin: el cajero no configura).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {canConfigurePos && !isWaiter && activeStationId && (
-            <button
-              type="button"
-              onClick={() => setConfigOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:inline-flex"
-              title="Ajustes de la estación"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Ajustes</span>
-            </button>
-          )}
-
-          {/* PosQuickActions */}
+          {/* Acciones secundarias: a la vista en pantallas anchas (2xl); entre
+              640 y 1535 px se agrupan en "Más" para que el header no se apriete.
+              En celular salen de la barra inferior. */}
           {!isWaiter && (
-            <PosQuickActions
-              stationId={activeStationId}
-              onContinueOrder={handleEditOrder}
-              onCancelOrder={handleCancelOrder}
-              showAccounts={effectiveConfig.order_history}
-              showCollect={effectiveConfig.customer_search}
-              showSupplierPayments={effectiveConfig.purchase_order_payments}
-            />
+            <div className="hidden items-center gap-1.5 2xl:flex">
+              {inventoryEnabled && effectiveConfig.inventory_movements && (
+                <button
+                  type="button"
+                  onClick={() => setInventoryOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Inventario"
+                >
+                  <Package className="h-3.5 w-3.5" />
+                  Inventario
+                </button>
+              )}
+              {canConfigurePos && activeStationId && (
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Ajustes de la estación"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Ajustes
+                </button>
+              )}
+              <PosQuickActions
+                stationId={activeStationId}
+                onContinueOrder={handleEditOrder}
+                onCancelOrder={handleCancelOrder}
+                showAccounts={effectiveConfig.order_history}
+                showCollect={effectiveConfig.customer_search}
+                showSupplierPayments={effectiveConfig.purchase_order_payments}
+              />
+            </div>
+          )}
+          {!isWaiter && (
+            <div ref={moreMenuRef} className="relative hidden sm:block 2xl:hidden">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                data-testid="pos-more-menu"
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+                  moreMenuOpen
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/60 bg-muted/40 text-foreground hover:bg-muted",
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                Más
+              </button>
+              {/* Siempre montado (oculto) para que los modales que abre sigan vivos al cerrar el menú. */}
+              <div
+                role="menu"
+                aria-label="Más acciones"
+                onClick={() => setMoreMenuOpen(false)}
+                className={cn(
+                  "absolute right-0 top-full z-50 mt-1.5 flex w-64 flex-col gap-0.5 rounded-xl border border-border/60 bg-background p-1.5 shadow-lg",
+                  !moreMenuOpen && "hidden",
+                )}
+              >
+                {inventoryEnabled && effectiveConfig.inventory_movements && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setInventoryOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Package className="h-4 w-4 text-primary/80" />
+                    Inventario
+                  </button>
+                )}
+                {canConfigurePos && activeStationId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfigOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Settings2 className="h-4 w-4 text-primary/80" />
+                    Ajustes de la estación
+                  </button>
+                )}
+                <PosQuickActions
+                  stationId={activeStationId}
+                  layout="menu"
+                  onContinueOrder={handleEditOrder}
+                  onCancelOrder={handleCancelOrder}
+                  showAccounts={effectiveConfig.order_history}
+                  showCollect={effectiveConfig.customer_search}
+                  showSupplierPayments={effectiveConfig.purchase_order_payments}
+                />
+              </div>
+            </div>
           )}
 
           {/* En celular la cuenta se abre desde la barra "Cobrar" fija abajo. */}
@@ -1342,7 +1433,7 @@ export default function PosPage() {
 
         ) : (
         <div className="flex h-full">
-          <aside className={cn("hidden h-full w-[180px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3", !categoriesOnTop && "xl:flex")}>
+          <aside className="hidden h-full w-[180px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3 xl:flex">
             <div className="relative mb-3">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -1434,7 +1525,7 @@ export default function PosPage() {
           </aside>
 
           <div className="flex h-full min-w-0 flex-1 flex-col">
-            <div className={cn("flex shrink-0 flex-col gap-2 border-b border-border/60 bg-muted/20 p-2 sm:px-3", !categoriesOnTop && "xl:hidden")}>
+            <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 bg-muted/20 p-2 sm:px-3 xl:hidden">
               {isWaiter && selectedTable && (
                 <div className="flex items-center gap-2">
                   <button
@@ -1550,7 +1641,7 @@ export default function PosPage() {
             </div>
 
             {isWaiter && selectedTable && (
-              <div className={cn("hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2", !categoriesOnTop && "xl:flex")}>
+              <div className="hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2 xl:flex">
                 <button
                   type="button"
                   onClick={goToWaiterTablesView}

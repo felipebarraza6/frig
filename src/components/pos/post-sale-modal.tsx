@@ -335,7 +335,7 @@ export function PostSaleModal({ order, items, payment, branchName, stationId, on
       size="sm"
       hideCloseButton
     >
-      <ModalBody className="flex flex-col gap-3">
+      <ModalBody className="flex min-h-0 flex-col gap-3 [&>*]:shrink-0">
         {payment && (
           <div
             className="flex flex-col gap-2 rounded-xl border border-success/30 bg-success/10 p-4"

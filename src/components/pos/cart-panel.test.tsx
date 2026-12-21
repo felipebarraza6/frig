@@ -100,4 +100,28 @@ describe("CartPanel del POS", () => {
     expect(within(sheet).getByRole("alert").textContent).toContain("abrir una caja");
     expect((within(sheet).getByTestId("pos-payment-confirm") as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("al abrir una cuenta con dos paneles montados no duplica sus productos", () => {
+    useCartStore.setState({ items: [], globalDiscountPercentage: 0 });
+    const order = {
+      id: "ord-1",
+      order_number: "1031",
+      order_type: "SALE",
+      payment_status: "PENDING",
+      total_amount: 8200,
+      products: [
+        { id: 11, product: 1, product_name: "Smash Burger", unit_price: "4100", quantity: 2, modifiers: [] },
+      ],
+    } as never;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CartPanel existingOrderId="ord-1" existingOrder={order} />
+        <CartPanel existingOrderId="ord-1" existingOrder={order} />
+      </QueryClientProvider>,
+    );
+    const items = useCartStore.getState().items;
+    expect(items).toHaveLength(1);
+    expect(items[0].orderProductId).toBe(11);
+  });
 });

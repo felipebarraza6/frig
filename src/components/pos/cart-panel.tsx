@@ -36,7 +36,7 @@ import {
   type CartItem,
 } from "@/lib/store/cart";
 import { formatCLP, cn } from "@/lib/utils";
-import { useToast } from "@/lib/store/toast";
+import { useToast, useToastStore } from "@/lib/store/toast";
 import {
   createOrder,
   editOrder,
@@ -163,11 +163,42 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   }, [items.length]);
 
   function handleRemoveItem(cartItemId: string) {
-    const item = items.find((i) => i.id === cartItemId);
-    if (item?.orderProductId) {
+    const index = items.findIndex((i) => i.id === cartItemId);
+    const item = items[index];
+    if (!item) return;
+    if (item.orderProductId) {
       setRemovedOrderProductIds((prev) => [...prev, item.orderProductId!]);
     }
     removeItem(cartItemId);
+    // Quitar un ítem se puede deshacer durante unos segundos.
+    useToastStore.getState().addToast({
+      message: `Quitaste ${item.product.name}`,
+      variant: "info",
+      duration: 6000,
+      action: {
+        label: "Deshacer",
+        onClick: () => {
+          setItems((prev) => {
+            if (prev.some((i) => i.id === item.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(index, next.length), 0, item);
+            return next;
+          });
+          if (item.orderProductId) {
+            setRemovedOrderProductIds((prev) => prev.filter((id) => id !== item.orderProductId));
+          }
+        },
+      },
+    });
+  }
+
+  // Cantidad escrita a mano (12 unidades, 0,5 kg) en vez de solo + y −.
+  const [editingQtyItemId, setEditingQtyItemId] = useState<string | null>(null);
+  function commitQuantity(cartItemId: string, raw: string) {
+    setEditingQtyItemId(null);
+    const value = parseFloat(raw.replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) return;
+    updateQuantity(cartItemId, Math.round(value * 1000) / 1000);
   }
 
   const debouncedClientQuery = useDebounce(clientQuery, 300);
@@ -203,16 +234,19 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   // Al editar una orden existente, cargar cliente, productos y datos de entrega.
   useEffect(() => {
     if (!existingOrder || loadedOrderIdRef.current === existingOrder.id) return;
-    const switchingFromAnotherOrder = loadedOrderIdRef.current != null;
     loadedOrderIdRef.current = existingOrder.id;
     setSelectedClient((existingOrder.client ?? null) as unknown as Customer | null);
     setItems((prev) => {
-      // Al cambiar de cuenta, los ítems que venían de la orden anterior no
-      // pertenecen a esta y se reemplazan; lo que el usuario agregó
-      // manualmente (sin orderProductId) se conserva.
-      const userAdded = switchingFromAnotherOrder
-        ? prev.filter((i) => i.orderProductId == null)
-        : prev;
+      // El POS monta dos CartPanel (el lateral y el del celular) sobre el mismo
+      // carrito. Si el otro ya cargó esta cuenta, no se vuelve a cargar: antes
+      // los productos quedaban duplicados y el total se cobraba al doble.
+      const thisOrderLines = new Set((existingOrder.products ?? []).map((p) => p.id));
+      if (prev.some((i) => i.orderProductId != null && thisOrderLines.has(i.orderProductId))) {
+        return prev;
+      }
+      // Los ítems de otra cuenta se reemplazan; lo que el usuario agregó a
+      // mano (sin orderProductId) se conserva.
+      const userAdded = prev.filter((i) => i.orderProductId == null);
       return [...orderProductsToCartItems(existingOrder.products), ...userAdded];
     });
     // Resetear el estado local que es específico de la orden anterior.
@@ -993,13 +1027,27 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   }, [existingOrderId, existingOrder, defaultOrderType, isWaiter]);
 
   const ModeIcon = modeConfig.icon;
+
+  // F2 abre el cobro desde el panel visible (hay uno lateral y otro en celular).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const chargeShortcutReady = canCharge && items.length > 0 && !saving && !isStaleCashRegister;
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "F2" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
+      e.preventDefault();
+      if (chargeShortcutReady) setSheetOpen(true);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chargeShortcutReady]);
   // En venta rápida sin cliente, "Descuento" vive en la misma fila que
   // "Consumidor final" para no gastar otra línea del panel.
   const consumerRowHasDiscount =
     !willBeOrder && !existingOrderId && !selectedClient && !showClientSection && !validatedDiscount;
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+    <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", modeConfig.color.split(" ")[1])}>
@@ -1111,7 +1159,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                       )}
                       <div className="mt-1 flex items-center justify-between gap-2">
                         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCLP(item.product.price)} c/u</span>
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0 gap-y-1">
                             {editingNotesItemId === item.id ? (
                               <motion.div
                                 initial={{ opacity: 0, height: 0 }}
@@ -1256,9 +1304,31 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="w-7 text-center text-sm font-semibold tabular-nums">
-                              {item.quantity}
-                            </span>
+                            {editingQtyItemId === item.id ? (
+                              <input
+                                autoFocus
+                                inputMode="decimal"
+                                defaultValue={String(item.quantity)}
+                                aria-label={`Cantidad de ${item.product.name}`}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onBlur={(e) => commitQuantity(item.id, e.currentTarget.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") e.currentTarget.blur();
+                                  if (e.key === "Escape") setEditingQtyItemId(null);
+                                }}
+                                className="h-9 w-8 bg-primary/5 px-0 text-center text-sm font-semibold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingQtyItemId(item.id)}
+                                aria-label={`Cantidad de ${item.product.name}: ${item.quantity}. Tocar para escribir`}
+                                title="Tocar para escribir la cantidad"
+                                className="h-9 w-8 px-0 text-center text-sm font-semibold tabular-nums underline-offset-4 hover:bg-muted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                {item.quantity}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => updateQuantity(item.id, item.quantity + 1)}
@@ -1306,7 +1376,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               ) : showClientSection ? (
                 renderClientField({ showCloseButton: true })
               ) : (
-                <div className="flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 py-1.5 pl-3 pr-1.5">
+                <div className="@container flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 py-1.5 pl-3 pr-1.5">
                   <span
                     className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground"
                     data-testid="pos-consumidor-final"
@@ -1319,10 +1389,9 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-9 shrink-0 gap-1 text-xs"
+                    className="h-9 shrink-0 gap-1 px-2.5 text-xs"
                     onClick={() => setShowClientSection(true)}
                   >
-                    <User className="h-3.5 w-3.5" />
                     Cliente
                   </Button>
                   {!showDiscountSection && !validatedDiscount && (
@@ -1330,11 +1399,14 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-9 shrink-0 gap-1 text-xs"
+                      className="h-9 shrink-0 gap-1 px-2.5 text-xs"
                       onClick={() => setShowDiscountSection(true)}
+                      aria-label="Descuento"
+                      title="Descuento"
                     >
                       <Tag className="h-3.5 w-3.5" />
-                      Descuento
+                      {/* En paneles angostos queda solo el ícono para que se lea "Consumidor final". */}
+                      <span className="hidden @[22rem]:inline">Descuento</span>
                     </Button>
                   )}
                 </div>
@@ -1623,6 +1695,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               isLoading={saving && sheetOpen}
               onClick={() => setSheetOpen(true)}
               data-testid="pos-charge"
+              aria-keyshortcuts="F2"
+              title="Cobrar (F2)"
               className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
             >
               {`Cobrar ${formatCLP(total)}`}

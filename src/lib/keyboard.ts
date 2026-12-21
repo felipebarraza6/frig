@@ -86,6 +86,8 @@ export const KEYBOARD_SHORTCUTS: KeyboardShortcutGroup[] = [
     shortcuts: [
       { keys: ["Enter"], description: "En el buscador del catálogo, agrega el producto encontrado" },
       { keys: ["mod", "Enter"], description: "Guardar la nota de un ítem del carrito" },
+      { keys: ["F2"], description: "Cobrar la cuenta (abre la pantalla de cobro)" },
+      { keys: ["/"], description: "Ir al buscador del catálogo (fuera de un campo de texto)" },
     ],
   },
   {
