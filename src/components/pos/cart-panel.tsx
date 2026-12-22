@@ -36,7 +36,7 @@ import {
   type CartItem,
 } from "@/lib/store/cart";
 import { formatCLP, cn } from "@/lib/utils";
-import { useToast } from "@/lib/store/toast";
+import { useToast, useToastStore } from "@/lib/store/toast";
 import {
   createOrder,
   editOrder,
@@ -163,11 +163,42 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   }, [items.length]);
 
   function handleRemoveItem(cartItemId: string) {
-    const item = items.find((i) => i.id === cartItemId);
-    if (item?.orderProductId) {
+    const index = items.findIndex((i) => i.id === cartItemId);
+    const item = items[index];
+    if (!item) return;
+    if (item.orderProductId) {
       setRemovedOrderProductIds((prev) => [...prev, item.orderProductId!]);
     }
     removeItem(cartItemId);
+    // Quitar un ítem se puede deshacer durante unos segundos.
+    useToastStore.getState().addToast({
+      message: `Quitaste ${item.product.name}`,
+      variant: "info",
+      duration: 6000,
+      action: {
+        label: "Deshacer",
+        onClick: () => {
+          setItems((prev) => {
+            if (prev.some((i) => i.id === item.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(index, next.length), 0, item);
+            return next;
+          });
+          if (item.orderProductId) {
+            setRemovedOrderProductIds((prev) => prev.filter((id) => id !== item.orderProductId));
+          }
+        },
+      },
+    });
+  }
+
+  // Cantidad escrita a mano (12 unidades, 0,5 kg) en vez de solo + y −.
+  const [editingQtyItemId, setEditingQtyItemId] = useState<string | null>(null);
+  function commitQuantity(cartItemId: string, raw: string) {
+    setEditingQtyItemId(null);
+    const value = parseFloat(raw.replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) return;
+    updateQuantity(cartItemId, Math.round(value * 1000) / 1000);
   }
 
   const debouncedClientQuery = useDebounce(clientQuery, 300);
@@ -203,16 +234,19 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   // Al editar una orden existente, cargar cliente, productos y datos de entrega.
   useEffect(() => {
     if (!existingOrder || loadedOrderIdRef.current === existingOrder.id) return;
-    const switchingFromAnotherOrder = loadedOrderIdRef.current != null;
     loadedOrderIdRef.current = existingOrder.id;
     setSelectedClient((existingOrder.client ?? null) as unknown as Customer | null);
     setItems((prev) => {
-      // Al cambiar de cuenta, los ítems que venían de la orden anterior no
-      // pertenecen a esta y se reemplazan; lo que el usuario agregó
-      // manualmente (sin orderProductId) se conserva.
-      const userAdded = switchingFromAnotherOrder
-        ? prev.filter((i) => i.orderProductId == null)
-        : prev;
+      // El POS monta dos CartPanel (el lateral y el del celular) sobre el mismo
+      // carrito. Si el otro ya cargó esta cuenta, no se vuelve a cargar: antes
+      // los productos quedaban duplicados y el total se cobraba al doble.
+      const thisOrderLines = new Set((existingOrder.products ?? []).map((p) => p.id));
+      if (prev.some((i) => i.orderProductId != null && thisOrderLines.has(i.orderProductId))) {
+        return prev;
+      }
+      // Los ítems de otra cuenta se reemplazan; lo que el usuario agregó a
+      // mano (sin orderProductId) se conserva.
+      const userAdded = prev.filter((i) => i.orderProductId == null);
       return [...orderProductsToCartItems(existingOrder.products), ...userAdded];
     });
     // Resetear el estado local que es específico de la orden anterior.
@@ -994,9 +1028,27 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
 
   const ModeIcon = modeConfig.icon;
 
+  // F2 abre el cobro desde el panel visible (hay uno lateral y otro en celular).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const chargeShortcutReady = canCharge && items.length > 0 && !saving && !isStaleCashRegister;
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "F2" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
+      e.preventDefault();
+      if (chargeShortcutReady) setSheetOpen(true);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chargeShortcutReady]);
+  // En venta rápida sin cliente, "Descuento" vive en la misma fila que
+  // "Consumidor final" para no gastar otra línea del panel.
+  const consumerRowHasDiscount =
+    !willBeOrder && !existingOrderId && !selectedClient && !showClientSection && !validatedDiscount;
+
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-3">
+    <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", modeConfig.color.split(" ")[1])}>
             <ModeIcon className={cn("h-4 w-4", modeConfig.color.split(" ")[0])} />
@@ -1068,8 +1120,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <ul className="flex flex-col gap-2.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
+              <ul className="flex flex-col">
                 <AnimatePresence>
                   {[...items].reverse().map((item, index) => (
                     <motion.li
@@ -1084,30 +1136,30 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                         damping: 26,
                         delay: index * 0.02,
                       }}
-                      className="rounded-xl border border-border/60 bg-background p-3 shadow-sm"
+                      className="border-b border-border/50 py-2.5 last:border-b-0"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 text-sm font-semibold leading-snug">{item.product.name}</p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {formatCLP(item.product.price)} c/u
-                          </p>
-                          {item.modifiers.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {item.modifiers.map((m) => (
-                                <span
-                                  key={m.modifierOptionId}
-                                  className="text-[10px] text-muted-foreground"
-                                >
-                                  {m.groupName}: {m.name}
-                                  {m.surcharge > 0 && (
-                                    <span className="ml-1">+{formatCLP(m.surcharge)}</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <p className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug">{item.product.name}</p>
+                        <span className="shrink-0 text-sm font-bold tabular-nums">{formatCLP(cartItemTotal(item))}</span>
+                      </div>
+                      {item.modifiers.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {item.modifiers.map((m) => (
+                            <span
+                              key={m.modifierOptionId}
+                              className="text-[10px] text-muted-foreground"
+                            >
+                              {m.groupName}: {m.name}
+                              {m.surcharge > 0 && (
+                                <span className="ml-1">+{formatCLP(m.surcharge)}</span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCLP(item.product.price)} c/u</span>
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0 gap-y-1">
                             {editingNotesItemId === item.id ? (
                               <motion.div
                                 initial={{ opacity: 0, height: 0 }}
@@ -1180,10 +1232,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                                   setDraftNotes("");
                                   setEditingNotesItemId(item.id);
                                 }}
-                                className="inline-flex min-h-8 items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary"
+                                aria-label={`Agregar nota a ${item.product.name}`}
+                                title="Agregar nota"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
                               >
-                                <Pencil className="h-3 w-3" />
-                                Agregar nota
+                                <Pencil className="h-3.5 w-3.5" />
                               </button>
                             )}
                             {!item.notes?.includes("Parte de combo") && (
@@ -1226,7 +1279,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                                     type="button"
                                     onClick={() => setEditingDiscountItemId(item.id)}
                                     className={cn(
-                                      "inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors",
+                                      "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors",
                                       item.discountPercentage > 0
                                         ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
                                         : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1234,50 +1287,65 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                                     title="Descuento por línea"
                                     aria-label={`Editar descuento de ${item.product.name}`}
                                   >
-                                    <Percent className="h-3 w-3" />
-                                    {item.discountPercentage > 0
-                                      ? `${item.discountPercentage}%`
-                                      : "Desc."}
+                                    <Percent className="h-3.5 w-3.5" />
+                                    {item.discountPercentage > 0 ? `${item.discountPercentage}%` : null}
                                   </button>
                                 )}
                               </div>
                             )}
                           </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           <div className="inline-flex items-center overflow-hidden rounded-lg border border-border/60 bg-background">
                             <button
                               type="button"
                               onClick={() => updateQuantity(item.id, item.quantity - 1)}
                               aria-label="Disminuir cantidad"
-                              className="flex h-10 w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="w-8 text-center text-sm font-semibold tabular-nums">
-                              {item.quantity}
-                            </span>
+                            {editingQtyItemId === item.id ? (
+                              <input
+                                autoFocus
+                                inputMode="decimal"
+                                defaultValue={String(item.quantity)}
+                                aria-label={`Cantidad de ${item.product.name}`}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onBlur={(e) => commitQuantity(item.id, e.currentTarget.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") e.currentTarget.blur();
+                                  if (e.key === "Escape") setEditingQtyItemId(null);
+                                }}
+                                className="h-9 w-8 bg-primary/5 px-0 text-center text-sm font-semibold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingQtyItemId(item.id)}
+                                aria-label={`Cantidad de ${item.product.name}: ${item.quantity}. Tocar para escribir`}
+                                title="Tocar para escribir la cantidad"
+                                className="h-9 w-8 px-0 text-center text-sm font-semibold tabular-nums underline-offset-4 hover:bg-muted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                {item.quantity}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => updateQuantity(item.id, item.quantity + 1)}
                               aria-label="Aumentar cantidad"
-                              className="flex h-10 w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold tabular-nums">
-                              {formatCLP(cartItemTotal(item))}
-                            </span>
-                            <button
-                              onClick={() => handleRemoveItem(item.id)}
-                              aria-label={`Quitar ${item.product.name}`}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item.id)}
+                            aria-label={`Quitar ${item.product.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </div>
                       </div>
                     </motion.li>
@@ -1308,23 +1376,39 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               ) : showClientSection ? (
                 renderClientField({ showCloseButton: true })
               ) : (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-1.5">
+                <div className="@container flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 py-1.5 pl-3 pr-1.5">
                   <span
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground"
+                    className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground"
                     data-testid="pos-consumidor-final"
                   >
-                    <User className="h-3.5 w-3.5 text-primary" />
-                    Consumidor final
+                    <User className="h-3.5 w-3.5 shrink-0 text-primary" />
+                    <span className="truncate">Consumidor final</span>
                   </span>
+                  <span className="flex-1" />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 shrink-0 text-xs"
+                    className="h-9 shrink-0 gap-1 px-2.5 text-xs"
                     onClick={() => setShowClientSection(true)}
                   >
-                    Elegir cliente
+                    Cliente
                   </Button>
+                  {!showDiscountSection && !validatedDiscount && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0 gap-1 px-2.5 text-xs"
+                      onClick={() => setShowDiscountSection(true)}
+                      aria-label="Descuento"
+                      title="Descuento"
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                      {/* En paneles angostos queda solo el ícono para que se lea "Consumidor final". */}
+                      <span className="hidden @[22rem]:inline">Descuento</span>
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -1436,7 +1520,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
 
               {/* Descuentos */}
               <div className="flex flex-col gap-1.5">
-                {!showDiscountSection ? (
+                {!showDiscountSection && consumerRowHasDiscount ? null : !showDiscountSection ? (
                   <button
                     type="button"
                     onClick={() => setShowDiscountSection(true)}
@@ -1554,20 +1638,14 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
             Debes abrir una caja antes de cobrar.
           </p>
         )}
-        {chargeableRegister && cashRegisterChargeLabel(chargeableRegister) && (
-          <p className="text-xs text-muted-foreground">
-            Se cobrará en{" "}
-            <span className="font-medium text-foreground">
-              {cashRegisterChargeLabel(chargeableRegister)}
-            </span>
-          </p>
-        )}
 
         <div className="flex flex-col gap-1 text-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatCLP(subtotal)}</span>
-          </div>
+          {(comboDiscounts > 0 || manualLineDiscounts > 0 || codeDiscount > 0 || deliveryCostAmount > 0) && (
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span>Subtotal</span>
+              <span className="tabular-nums">{formatCLP(subtotal)}</span>
+            </div>
+          )}
           {comboDiscounts > 0 && (
             <div className="flex items-center justify-between text-emerald-700">
               <span>Desc. por combo</span>
@@ -1596,20 +1674,15 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               <span className="tabular-nums">{formatCLP(deliveryCostAmount)}</span>
             </div>
           )}
-          {showTaxBreakdown && (
-            <div className="flex flex-col gap-1 border-t border-border/60 pt-2 text-muted-foreground">
-              <div className="flex items-center justify-between">
-                <span>Neto</span>
-                <span className="tabular-nums">{formatCLP(netAmount)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Impuesto ({taxRate}%)</span>
-                <span className="tabular-nums">{formatCLP(taxAmount)}</span>
-              </div>
-            </div>
-          )}
-          <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-3 py-2">
-            <span className="text-sm font-semibold">Total</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-sm font-semibold">
+              Total
+              {showTaxBreakdown && (
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground" title={`Neto ${formatCLP(netAmount)}`}>
+                  incluye {formatCLP(taxAmount)} de IVA ({taxRate}%)
+                </span>
+              )}
+            </span>
             <span className="text-2xl font-bold tabular-nums text-foreground">{formatCLP(total)}</span>
           </div>
         </div>
@@ -1622,6 +1695,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               isLoading={saving && sheetOpen}
               onClick={() => setSheetOpen(true)}
               data-testid="pos-charge"
+              aria-keyshortcuts="F2"
+              title="Cobrar (F2)"
               className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
             >
               {`Cobrar ${formatCLP(total)}`}

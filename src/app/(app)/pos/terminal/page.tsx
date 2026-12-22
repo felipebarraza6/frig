@@ -32,12 +32,17 @@ import {
   AlertTriangle,
   Settings2,
   Package,
+  Image as ImageIcon,
+  MoreHorizontal,
+  LayoutGrid,
+  List as ListIcon,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import CartPanel from "@/components/pos/cart-panel";
-import { ProductCard } from "@/components/pos/product-card";
+import { ProductCard, type CatalogView } from "@/components/pos/product-card";
+import { isTypingTarget } from "@/lib/keyboard";
 import { ProductCardSkeletonGrid } from "@/components/pos/product-card-skeleton";
 import { PostSaleModal } from "@/components/pos/post-sale-modal";
 import type { PaymentSummary } from "@/components/pos/payment-sheet";
@@ -137,6 +142,13 @@ function numberValue(v: string): string {
 function toDecimal(v: string): string {
   return (parseInt(v || "0", 10) || 0).toFixed(2);
 }
+
+const CATALOG_VIEW_KEY = "frig.pos.catalog-view";
+const CATALOG_VIEWS: { view: CatalogView; label: string; Icon: typeof LayoutGrid }[] = [
+  { view: "photo", label: "Fotos", Icon: ImageIcon },
+  { view: "compact", label: "Cuadrícula", Icon: LayoutGrid },
+  { view: "row", label: "Lista", Icon: ListIcon },
+];
 
 export default function PosPage() {
   const branch = useCurrentBranch();
@@ -443,6 +455,16 @@ export default function PosPage() {
     Math.max(0, cartSubtotal(s.items) - cartDiscountTotal(s.items)),
   );
   const clearCart = useCartStore((s) => s.clear);
+  // Unidades de cada producto que ya van en la cuenta: la tarjeta lo muestra
+  // para que el toque tenga respuesta aunque la cuenta esté cerrada (celular).
+  const cartItemsForBadges = useCartStore((s) => s.items);
+  const inCartByProduct = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of cartItemsForBadges) {
+      map.set(item.product.id, (map.get(item.product.id) ?? 0) + item.quantity);
+    }
+    return map;
+  }, [cartItemsForBadges]);
 
   const { data: products, isLoading: productsLoading, error: productsError } =
     useProducts();
@@ -745,11 +767,65 @@ export default function PosPage() {
     return counts;
   }, [baseFiltered]);
 
+  // Vista del catálogo: la que eligió el cajero en este equipo, o automática
+  // (con fotos solo si al menos la mitad de lo visible tiene foto).
+  const [catalogViewPref, setCatalogViewPref] = useState<CatalogView | null>(() => {
+    if (typeof window === "undefined") return null;
+    const saved = window.localStorage.getItem(CATALOG_VIEW_KEY);
+    return saved === "photo" || saved === "compact" || saved === "row" ? saved : null;
+  });
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function onPointer(e: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
+  // "/" lleva al buscador visible del catálogo (fuera de un campo de texto).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      const input = ["pos-catalog-search", "pos-catalog-search-mobile"]
+        .map((id) => document.getElementById(id) as HTMLInputElement | null)
+        .find((el) => el && el.offsetParent !== null);
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  function chooseCatalogView(view: CatalogView) {
+    setCatalogViewPref(view);
+    try {
+      window.localStorage.setItem(CATALOG_VIEW_KEY, view);
+    } catch {
+      // sin almacenamiento: vale solo para esta sesión
+    }
+  }
+
   const filtered = useMemo(() => {
     if (activeCategory === "combos") return [];
     if (activeCategory === null) return baseFiltered;
     return baseFiltered.filter((p) => p.categoryId === activeCategory);
   }, [baseFiltered, activeCategory]);
+
+  // Automática: si casi nada tiene foto, el recuadro vacío solo ocupa espacio.
+  const photoShare = useMemo(() => {
+    if (baseFiltered.length === 0) return 0;
+    return baseFiltered.filter((p) => Boolean(p.image)).length / baseFiltered.length;
+  }, [baseFiltered]);
+  const catalogView: CatalogView = catalogViewPref ?? (photoShare >= 0.5 ? "photo" : "compact");
 
   const filteredCombos = useMemo(() => {
     if (!combos) return [];
@@ -984,8 +1060,11 @@ export default function PosPage() {
       ) ?? 0,
     [existingOrder],
   );
-  const displayCartTotal = cartTotal + existingOrderTotal;
-  const displayItemCount = itemCount + existingItemCount;
+  // Al abrir una cuenta, sus productos se cargan en el carrito: entonces el
+  // total del carrito ya los incluye y sumar el de la orden lo duplicaba.
+  const cartHasOrderLines = useCartStore((s) => s.items.some((i) => i.orderProductId != null));
+  const displayCartTotal = cartHasOrderLines ? cartTotal : cartTotal + existingOrderTotal;
+  const displayItemCount = cartHasOrderLines ? itemCount : itemCount + existingItemCount;
   // Verbo de la barra fija en celular: el mesero y las órdenes no cobran.
   const mobileCheckoutVerb = isWaiter
     ? "Ver pedido"
@@ -1086,44 +1165,104 @@ export default function PosPage() {
             </button>
           )}
 
-          {/* Inventario: stock actual y mermas/movimientos manuales (configurable).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {inventoryEnabled && effectiveConfig.inventory_movements && !isWaiter && (
-            <button
-              type="button"
-              onClick={() => setInventoryOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:inline-flex"
-              title="Inventario"
-            >
-              <Package className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Inventario</span>
-            </button>
-          )}
-
-          {/* Ajustes de la estación (solo owner/admin: el cajero no configura).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {canConfigurePos && !isWaiter && activeStationId && (
-            <button
-              type="button"
-              onClick={() => setConfigOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:inline-flex"
-              title="Ajustes de la estación"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Ajustes</span>
-            </button>
-          )}
-
-          {/* PosQuickActions */}
+          {/* Acciones secundarias: a la vista en pantallas anchas (2xl); entre
+              640 y 1535 px se agrupan en "Más" para que el header no se apriete.
+              En celular salen de la barra inferior. */}
           {!isWaiter && (
-            <PosQuickActions
-              stationId={activeStationId}
-              onContinueOrder={handleEditOrder}
-              onCancelOrder={handleCancelOrder}
-              showAccounts={effectiveConfig.order_history}
-              showCollect={effectiveConfig.customer_search}
-              showSupplierPayments={effectiveConfig.purchase_order_payments}
-            />
+            <div className="hidden items-center gap-1.5 2xl:flex">
+              {inventoryEnabled && effectiveConfig.inventory_movements && (
+                <button
+                  type="button"
+                  onClick={() => setInventoryOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Inventario"
+                >
+                  <Package className="h-3.5 w-3.5" />
+                  Inventario
+                </button>
+              )}
+              {canConfigurePos && activeStationId && (
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Ajustes de la estación"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Ajustes
+                </button>
+              )}
+              <PosQuickActions
+                stationId={activeStationId}
+                onContinueOrder={handleEditOrder}
+                onCancelOrder={handleCancelOrder}
+                showAccounts={effectiveConfig.order_history}
+                showCollect={effectiveConfig.customer_search}
+                showSupplierPayments={effectiveConfig.purchase_order_payments}
+              />
+            </div>
+          )}
+          {!isWaiter && (
+            <div ref={moreMenuRef} className="relative hidden sm:block 2xl:hidden">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                data-testid="pos-more-menu"
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+                  moreMenuOpen
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/60 bg-muted/40 text-foreground hover:bg-muted",
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                Más
+              </button>
+              {/* Siempre montado (oculto) para que los modales que abre sigan vivos al cerrar el menú. */}
+              <div
+                role="menu"
+                aria-label="Más acciones"
+                onClick={() => setMoreMenuOpen(false)}
+                className={cn(
+                  "absolute right-0 top-full z-50 mt-1.5 flex w-64 flex-col gap-0.5 rounded-xl border border-border/60 bg-background p-1.5 shadow-lg",
+                  !moreMenuOpen && "hidden",
+                )}
+              >
+                {inventoryEnabled && effectiveConfig.inventory_movements && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setInventoryOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Package className="h-4 w-4 text-primary/80" />
+                    Inventario
+                  </button>
+                )}
+                {canConfigurePos && activeStationId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfigOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Settings2 className="h-4 w-4 text-primary/80" />
+                    Ajustes de la estación
+                  </button>
+                )}
+                <PosQuickActions
+                  stationId={activeStationId}
+                  layout="menu"
+                  onContinueOrder={handleEditOrder}
+                  onCancelOrder={handleCancelOrder}
+                  showAccounts={effectiveConfig.order_history}
+                  showCollect={effectiveConfig.customer_search}
+                  showSupplierPayments={effectiveConfig.purchase_order_payments}
+                />
+              </div>
+            </div>
           )}
 
           {/* En celular la cuenta se abre desde la barra "Cobrar" fija abajo. */}
@@ -1616,10 +1755,50 @@ export default function PosPage() {
                   <p className="text-sm text-muted-foreground">No hay productos que coincidan.</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3">
+                <>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {filtered.length} {filtered.length === 1 ? "producto" : "productos"}
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-label="Vista del catálogo"
+                    className="inline-flex shrink-0 items-center rounded-lg border border-border/60 bg-background p-0.5"
+                  >
+                    {CATALOG_VIEWS.map(({ view, label, Icon }) => (
+                      <button
+                        key={view}
+                        type="button"
+                        role="radio"
+                        aria-checked={catalogView === view}
+                        onClick={() => chooseCatalogView(view)}
+                        title={label}
+                        className={cn(
+                          "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          catalogView === view
+                            ? "bg-primary/10 text-primary"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span className="hidden sm:inline">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "grid",
+                    catalogView === "photo" && "grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3",
+                    catalogView === "compact" && "grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] gap-2",
+                    catalogView === "row" && "grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-1.5",
+                  )}
+                >
                   {filtered.map((product) => (
                     <ProductCard
                       key={product.id}
+                      variant={catalogView}
+                      inCart={inCartByProduct.get(product.id) ?? 0}
                       product={product}
                       recipe={recipesByProductId.get(product.id)}
                       ingredients={ingredientsByRecipeId.get(
@@ -1635,6 +1814,7 @@ export default function PosPage() {
                     />
                   ))}
                 </div>
+                </>
               )}
             </div>
           </div>

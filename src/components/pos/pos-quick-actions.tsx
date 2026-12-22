@@ -61,7 +61,7 @@ interface PosQuickActionsProps {
   stationId?: number | string | null;
   onContinueOrder?: (order: Order) => void;
   onCancelOrder?: (order: Order) => void;
-  layout?: "header" | "bottom";
+  layout?: "header" | "bottom" | "menu";
   /** Muestra Cuentas/Órdenes (config order_history del terminal). Por defecto true. */
   showAccounts?: boolean;
   /** Muestra Cobrar por cliente (config customer_search del terminal). Por defecto true. */
@@ -192,6 +192,49 @@ export default function PosQuickActions({
 
   if (!showActions || actions.length === 0) {
     return null;
+  }
+
+  if (layout === "menu") {
+    return (
+      <>
+        {actions.map((action) => {
+          const Icon = action.icon;
+          const count = getCountForAction(action.type);
+          return (
+            <button
+              key={action.id}
+              type="button"
+              role="menuitem"
+              onClick={() => setActiveType(action.id)}
+              className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <Icon className="h-4 w-4 shrink-0 text-primary/80" />
+              <span className="flex-1">{TYPE_LABELS[action.type]}</span>
+              {count > 0 && (
+                <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-primary-foreground">
+                  {count > 99 ? "99+" : count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+        {activeAction && (
+          <PayPendingItemModal
+            open={!!activeAction}
+            type={activeAction.type}
+            onClose={() => setActiveType(null)}
+            cashRegisterId={cashRegister?.id ?? null}
+            cashRegisterName={cashRegister?.station_name ?? cashRegister?.station_code ?? null}
+            cashRegisterStale={isBlockingStaleCashRegister(cashRegister)}
+            cashRegisterStaleMessage={cashRegisterStaleMessage(cashRegister)}
+            paymentMethods={posPaymentMethods as PaymentMethodItem[]}
+            onContinueOrder={onContinueOrder}
+            onCancelOrder={onCancelOrder}
+            showSupplierPayments={showSupplierPayments}
+          />
+        )}
+      </>
+    );
   }
 
   if (layout === "bottom") {
