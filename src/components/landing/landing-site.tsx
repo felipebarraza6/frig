@@ -70,7 +70,8 @@ import { publicAsset } from "@/lib/public-asset";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroFriggReveal } from "@/components/landing/hero-frigg-reveal";
 import { PizzaJourney } from "@/components/landing/pizza-journey";
-import { HeroPlexus } from "@/components/landing/hero-plexus";
+import { HearthField } from "@/components/landing/hearth-field";
+import { ShiftClock } from "@/components/landing/shift-clock";
 import { FrigWordmarkMatrix } from "@/components/landing/frig-wordmark-matrix";
 import { CheckoutModal } from "@/components/landing/checkout-modal";
 import { ProductInteractivePreview } from "@/components/landing/product-interactive-preview";
@@ -249,7 +250,10 @@ function Nav({
     const obs = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (e.isIntersecting) setActive(`#${e.target.id}`);
+          const id = `#${e.target.id}`;
+          // Al salir la sección del centro se apaga; arriba del todo no
+          // queda ningún ítem encendido.
+          setActive((prev) => (e.isIntersecting ? id : prev === id ? "" : prev));
         }
       },
       { rootMargin: "-35% 0px -55% 0px" },
@@ -386,31 +390,6 @@ function Nav({
   );
 }
 
-/* Brasas y corrientes de viento del hero: el paisaje del logo. */
-const EMBERS = [
-  { left: "2%", size: 4, dur: "11s", delay: "0s", drift: "24px" },
-  { left: "6%", size: 3, dur: "9s", delay: "1.4s", drift: "-18px" },
-  { left: "10%", size: 5, dur: "12s", delay: "3s", drift: "30px" },
-  { left: "14%", size: 4, dur: "8.5s", delay: "2.1s", drift: "-22px" },
-  { left: "18%", size: 3, dur: "10s", delay: "4.6s", drift: "16px" },
-  { left: "22%", size: 6, dur: "9.5s", delay: "0.8s", drift: "-26px" },
-  { left: "27%", size: 4, dur: "11.5s", delay: "3.7s", drift: "20px" },
-  { left: "31%", size: 5, dur: "8.8s", delay: "1.9s", drift: "-14px" },
-  { left: "36%", size: 3, dur: "10.2s", delay: "5.2s", drift: "28px" },
-  { left: "41%", size: 6, dur: "9.2s", delay: "2.6s", drift: "-20px" },
-  { left: "46%", size: 4, dur: "12.5s", delay: "0.4s", drift: "18px" },
-  { left: "51%", size: 3, dur: "9.8s", delay: "4.1s", drift: "-24px" },
-  { left: "56%", size: 5, dur: "10.8s", delay: "1.1s", drift: "22px" },
-  { left: "61%", size: 4, dur: "8.9s", delay: "3.3s", drift: "-16px" },
-  { left: "66%", size: 6, dur: "11.8s", delay: "5.6s", drift: "26px" },
-  { left: "71%", size: 3, dur: "9.4s", delay: "2.9s", drift: "-28px" },
-  { left: "76%", size: 4, dur: "10.4s", delay: "0.2s", drift: "19px" },
-  { left: "81%", size: 5, dur: "9.1s", delay: "4.8s", drift: "-21px" },
-  { left: "86%", size: 4, dur: "12.2s", delay: "2.4s", drift: "27px" },
-  { left: "90%", size: 3, dur: "9.6s", delay: "1.6s", drift: "-17px" },
-  { left: "94%", size: 5, dur: "10.9s", delay: "3.9s", drift: "23px" },
-  { left: "98%", size: 4, dur: "8.6s", delay: "5.0s", drift: "-25px" },
-];
 
 
 /** Última palabra del titular en cobre. El resto queda en blanco. */
@@ -429,6 +408,7 @@ function Hero({
   onReenter,
   brand,
   cases,
+  onCaseChange,
 }: {
   hero: LandingHero | null;
   ctas?: { primary?: LandingCta; secondary?: LandingCta };
@@ -437,6 +417,7 @@ function Hero({
   onReenter: () => void;
   brand: LandingBrand;
   cases: NeonIdentityCase[];
+  onCaseChange?: (slug: string) => void;
 }) {
   // Color de la marca de ejemplo encendida en el letrero neón.
   const [identity, setIdentity] = useState("#c67d52");
@@ -447,7 +428,6 @@ function Hero({
   const narrative = brand.isFrig
     ? LANDING_VALUE_PROP.subhead
     : hero?.subhead || LANDING_VALUE_PROP.subhead;
-  const continuation = brand.isFrig ? LANDING_VALUE_PROP.continuation : "";
   const primaryHref = brand.isFrig ? "#demos" : (ctas?.primary?.href ?? "#precios");
   const primaryLabel = brand.isFrig ? "Casos de uso" : (ctas?.primary?.label ?? "Ver planes");
   const secondaryHref = brand.isFrig ? "#producto" : (ctas?.secondary?.href ?? "#simulador");
@@ -496,17 +476,29 @@ function Hero({
           </div>
         )}
 
-        <motion.p
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut" }}
-          className="flex items-center justify-center gap-3 text-[11px] font-semibold uppercase tracking-[0.28em]"
-          style={{ color: brand.accent }}
-        >
-          <span className="h-px w-8" style={{ backgroundColor: brand.accent }} aria-hidden />
-          {brand.isFrig ? "Gestión comercial" : hero?.badge || "POS + cocina + caja, en el navegador"}
-          <span className="h-px w-8" style={{ backgroundColor: brand.accent }} aria-hidden />
-        </motion.p>
+        {brand.isFrig && cases.length > 0 ? (
+          /* El letrero es la entrada: cada rubro enciende su marca y la
+             página entera (comandas, cobro, fogón) sigue al caso. */
+          <motion.div
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.45, ease: "easeOut" }}
+          >
+            <NeonIdentity cases={cases} onColorChange={setIdentity} onCaseChange={onCaseChange} />
+          </motion.div>
+        ) : (
+          <motion.p
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: "easeOut" }}
+            className="flex items-center justify-center gap-3 text-[11px] font-semibold uppercase tracking-[0.28em]"
+            style={{ color: brand.accent }}
+          >
+            <span className="h-px w-8" style={{ backgroundColor: brand.accent }} aria-hidden />
+            {brand.isFrig ? "Gestión comercial" : hero?.badge || "POS + cocina + caja, en el navegador"}
+            <span className="h-px w-8" style={{ backgroundColor: brand.accent }} aria-hidden />
+          </motion.p>
+        )}
 
         <motion.h1
           initial={{ opacity: 0, y: 14 }}
@@ -534,27 +526,6 @@ function Hero({
         >
           {narrative}
         </motion.p>
-        {continuation ? (
-          <motion.p
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.16, ease: "easeOut" }}
-            className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base"
-          >
-            {continuation}
-          </motion.p>
-        ) : null}
-
-        {brand.isFrig && cases.length > 0 ? (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.45, delay: 0.3, ease: "easeOut" }}
-            className="mt-8"
-          >
-            <NeonIdentity cases={cases} onColorChange={setIdentity} />
-          </motion.div>
-        ) : null}
 
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -584,19 +555,6 @@ function Hero({
             <BrandMark brand={brand} className="mx-auto h-6 w-auto max-h-6 object-contain" glow={false} />
           )}
         </div>
-        {brand.isFrig && (
-          <p className="mt-6 max-w-md text-[11px] leading-relaxed text-zinc-500">
-            {LANDING_ORIGIN.caption}{" "}
-            <a
-              href={LANDING_ORIGIN.sourceHref}
-              target="_blank"
-              rel="noreferrer"
-              className="underline decoration-white/20 underline-offset-2 hover:text-zinc-300"
-            >
-              {LANDING_ORIGIN.sourceLabel}
-            </a>
-          </p>
-        )}
       </div>
     </section>
   );
@@ -838,7 +796,7 @@ function UseCases({
 }
 
 /**
- * Capa cósmica fija al viewport (plexus + brasas): primera capa de la
+ * Capa fija al viewport (el fogón: brasas + vapor): primera capa de la
  * página, SIEMPRE por debajo del contenido (nav z-40, secciones z-10).
  * Los efectos nunca interrumpen las tarjetas.
  */
@@ -867,37 +825,9 @@ function CosmicBackdrop() {
       aria-hidden
       className="cosmic-backdrop pointer-events-none fixed inset-0 z-0"
     >
-      {/* Red abstracta de energía: nodos que fluyen y se conectan */}
-      <div
-        className="plexus-layer absolute inset-0"
-        style={{
-          maskImage:
-            "radial-gradient(85% 75% at 50% 45%, black 35%, transparent 100%)",
-          WebkitMaskImage:
-            "radial-gradient(85% 75% at 50% 45%, black 35%, transparent 100%)",
-        }}
-      >
-        <HeroPlexus className="h-full w-full" />
-      </div>
-      {/* Brasas que suben desde el horizonte (solo en reposo) */}
-      <div className="absolute inset-0 fade-on-idle">
-        {EMBERS.map((e, i) => (
-          <span
-            key={i}
-            className={i % 5 === 2 ? "frig-ember frig-ember-hot" : "frig-ember"}
-            style={
-              {
-                left: e.left,
-                width: e.size,
-                height: e.size,
-                "--dur": e.dur,
-                "--delay": e.delay,
-                "--drift": e.drift,
-              } as React.CSSProperties
-            }
-          />
-        ))}
-      </div>
+      {/* El fogón: brasas y vapor que suben desde abajo. Su calor sigue
+          el turno (scroll) y el cursor las aviva al pasar. */}
+      <HearthField className="absolute inset-0 h-full w-full" />
     </div>
   );
 }
@@ -1041,7 +971,7 @@ function Footer({
             "radial-gradient(90% 120% at 50% 100%, black 30%, transparent 100%)",
         }}
       >
-        <HeroPlexus className="h-full w-full" />
+        <HearthField className="h-full w-full" intensity={0.5} />
       </div>
       <ScrollReveal className="relative mx-auto mt-12 flex max-w-6xl flex-col items-center justify-between gap-6 px-6 text-sm text-zinc-500 sm:flex-row sm:px-8">
         <div className="flex items-center gap-3">
@@ -1095,6 +1025,19 @@ function Footer({
             : null}
         </nav>
       </ScrollReveal>
+      {brand.isFrig && (
+        <p className="relative mx-auto mt-8 max-w-md px-6 text-center text-[11px] leading-relaxed text-zinc-600">
+          {LANDING_ORIGIN.caption}{" "}
+          <a
+            href={LANDING_ORIGIN.sourceHref}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-white/20 underline-offset-2 hover:text-zinc-300"
+          >
+            {LANDING_ORIGIN.sourceLabel}
+          </a>
+        </p>
+      )}
     </footer>
   );
 }
@@ -1102,6 +1045,8 @@ function Footer({
 export function LandingSite() {
   const router = useRouter();
   const [plan, setPlan] = useState<LandingPlan | null>(null);
+  // Rubro encendido en el letrero: las comandas de la página lo siguen.
+  const [caseSlug, setCaseSlug] = useState<string | null>(null);
   const { status, theme, checkoutGroup } = useApp();
 
   const mounted = useSyncExternalStore(
@@ -1192,13 +1137,14 @@ export function LandingSite() {
           onReenter={handleReenter}
           brand={brand}
           cases={useCases}
+          onCaseChange={setCaseSlug}
         />
         {/* Las comandas de ejemplo son de Frig; una marca propia no las hereda. */}
-        {brand.isFrig && <PassRail rail="comanda" />}
+        {brand.isFrig && <PassRail rail="comanda" caseSlug={caseSlug} />}
         {/* Cifras anónimas de los clientes de Frig; una marca propia no las muestra. */}
         <LandingStatsSection group={checkoutGroup} enabled={brand.isFrig} />
         <SimuladorSection />
-        {brand.isFrig && <PassRail rail="cobro" className="-mt-10 sm:-mt-16" />}
+        {brand.isFrig && <PassRail rail="cobro" caseSlug={caseSlug} className="-mt-10 sm:-mt-16" />}
         <UseCases
           cases={useCases}
           brand={brand}
@@ -1222,6 +1168,7 @@ export function LandingSite() {
         social={content?.footer?.social}
         brand={brand}
       />
+      {brand.isFrig && <ShiftClock />}
       <BackToTop />
       <CheckoutModal
         plan={plan}

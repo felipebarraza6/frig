@@ -51,3 +51,103 @@ export const PASS_RAILS = {
 } as const satisfies Record<string, PassRailContent>;
 
 export type PassRailKey = keyof typeof PASS_RAILS;
+
+/**
+ * Comandas según el rubro encendido en el letrero del hero. Cuando el letrero
+ * cambia de caso, el pedido #0184 que recorre la página también cambia: en la
+ * heladería viaja un cono doble, en el pub un schop. Lo que cambia es la
+ * comanda y su cobro; bodega y cierre son iguales para todos.
+ *
+ * La clave es el slug del caso de uso. Un slug sin entrada usa las comandas
+ * por defecto de PASS_RAILS.
+ */
+export interface CasePass {
+  comanda: readonly [PassTicket, PassTicket, PassTicket];
+  /** Primera comanda del riel de cobro: el mismo pedido, ya pagado. */
+  cobro: PassTicket;
+}
+
+export const CASE_PASS: Record<string, CasePass> = {
+  pos: {
+    comanda: [
+      { head: "#0184 · Caja 1", lines: ["1 Bebida 500 cc", "2 Chocolate"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Caja 1", lines: ["1 Café de máquina", "1 Sándwich"], stamp: "Preparando 19:42" },
+      { head: "#0186 · Caja 2", lines: ["3 Helado de agua"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Caja 1", lines: ["Total $3.400", "Efectivo"], stamp: "Pagado 19:41" },
+  },
+  minimarket: {
+    comanda: [
+      { head: "#0184 · Caja 2", lines: ["1 Pan amasado 1 kg", "1 Leche 1 L"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Caja 1", lines: ["2 Palta Hass", "1 Tomate 1 kg"], stamp: "Pesado 19:42" },
+      { head: "#0186 · Retiro", lines: ["Pedido web", "8 productos"], stamp: "Armado 19:47" },
+    ],
+    cobro: { head: "#0184 · Caja 2", lines: ["Total $7.450", "Débito"], stamp: "Pagado 19:41" },
+  },
+  comida: {
+    comanda: [
+      { head: "#0184 · Mostrador", lines: ["1 Chacarero", "1 Barros Luco"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Delivery", lines: ["2 Italiano", "1 Papas medianas"], stamp: "En plancha 19:42" },
+      { head: "#0186 · Retiro", lines: ["1 Churrasco palta", "1 Bebida"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Mostrador", lines: ["Total $12.900", "Crédito"], stamp: "Pagado 19:58" },
+  },
+  bistro: {
+    comanda: [
+      { head: "#0184 · Mesa 4", lines: ["1 Pastel de choclo", "1 Copa carmenere"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Mesa 7", lines: ["2 Reineta plancha"], stamp: "En cocina 19:42" },
+      { head: "#0186 · Mesa 2", lines: ["1 Leche asada", "2 Cortado"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Mesa 4", lines: ["Total $18.600", "Débito"], stamp: "Pagado 20:31" },
+  },
+  grande: {
+    comanda: [
+      { head: "#0184 · Mesa 12", lines: ["4 Lomo a lo pobre", "2 Pisco sour"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Terraza 3", lines: ["1 Paila marina", "1 Ensalada chilena"], stamp: "En cocina 19:42" },
+      { head: "#0186 · Salón 2", lines: ["6 Menú del día"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Mesa 12", lines: ["Total $64.800", "Crédito"], stamp: "Pagado 21:05" },
+  },
+  heladeria: {
+    comanda: [
+      { head: "#0184 · Vitrina", lines: ["1 Cono doble", "Lúcuma y chocolate"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Vitrina", lines: ["1 Litro", "Frambuesa y manjar"], stamp: "Envasando 19:42" },
+      { head: "#0186 · Retiro", lines: ["2 Copa de helado"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Vitrina", lines: ["Total $6.900", "Débito"], stamp: "Pagado 19:41" },
+  },
+  pub: {
+    comanda: [
+      { head: "#0184 · Barra", lines: ["2 Schop artesanal", "1 Tabla de quesos"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Mesa 3", lines: ["1 Piscola", "1 Papas bravas"], stamp: "En barra 19:42" },
+      { head: "#0186 · Terraza", lines: ["3 Michelada"], stamp: "Listo 19:47" },
+    ],
+    cobro: { head: "#0184 · Barra", lines: ["Total $21.500", "Crédito"], stamp: "Pagado 22:10" },
+  },
+  cafeteria: {
+    comanda: [
+      { head: "#0184 · Mesa 2", lines: ["1 Cappuccino", "1 Kuchen de nuez"], stamp: "Tomado 19:40" },
+      { head: "#0185 · Para llevar", lines: ["2 Latte", "1 Medialuna"], stamp: "En barra 19:42" },
+      { head: "#0186 · Encargo", lines: ["1 Torta mil hojas", "20 porciones"], stamp: "Lista 19:47" },
+    ],
+    cobro: { head: "#0184 · Mesa 2", lines: ["Total $7.800", "Débito"], stamp: "Pagado 20:05" },
+  },
+  gestion: {
+    comanda: [
+      { head: "#0184 · Mayorista", lines: ["12 Cajas de vino", "Despacho martes"], stamp: "Ingresada 19:40" },
+      { head: "Compra 0391", lines: ["Proveedor Sur", "Factura recibida"], stamp: "Registrada 19:42" },
+      { head: "Gasto 0057", lines: ["Arriendo bodega"], stamp: "Pagado 19:47" },
+    ],
+    cobro: { head: "#0184 · Mayorista", lines: ["Total $356.000", "Transferencia"], stamp: "Pagado 20:31" },
+  },
+};
+
+/** Comandas de un riel para el caso encendido; sin caso, las por defecto. */
+export function passRailTickets(rail: PassRailKey, caseSlug?: string | null): readonly PassTicket[] {
+  const base = PASS_RAILS[rail].tickets;
+  const pass = caseSlug ? CASE_PASS[caseSlug] : undefined;
+  if (!pass) return base;
+  if (rail === "comanda") return pass.comanda;
+  if (rail === "cobro") return [pass.cobro, ...base.slice(1)];
+  return base;
+}

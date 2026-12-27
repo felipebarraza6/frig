@@ -40,9 +40,12 @@ export function safeNeonColor(color: string | null | undefined): string {
 export function NeonIdentity({
   cases,
   onColorChange,
+  onCaseChange,
 }: {
   cases: NeonIdentityCase[];
   onColorChange?: (color: string) => void;
+  /** Avisa qué rubro quedó encendido, para que el resto de la página lo siga. */
+  onCaseChange?: (slug: string) => void;
 }) {
   const reduceMotion = useReducedMotion() ?? false;
   const [index, setIndex] = useState(0);
@@ -65,6 +68,11 @@ export function NeonIdentity({
   useEffect(() => {
     onColorChange?.(color);
   }, [color, onColorChange]);
+
+  const slug = current?.slug;
+  useEffect(() => {
+    if (slug) onCaseChange?.(slug);
+  }, [slug, onCaseChange]);
 
   if (!current) return null;
 
