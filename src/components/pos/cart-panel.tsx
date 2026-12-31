@@ -9,7 +9,6 @@ import {
   Trash2,
   Minus,
   Plus,
-  Banknote,
   User,
   X,
   Search,
@@ -21,7 +20,6 @@ import {
   Store,
   Truck,
   Clock,
-  ChevronDown,
   Pencil,
   Percent,
 } from "lucide-react";
@@ -37,8 +35,8 @@ import {
   cartItemSubtotal,
   type CartItem,
 } from "@/lib/store/cart";
-import { formatCLP, paymentTypeLabel, cn } from "@/lib/utils";
-import { useToast } from "@/lib/store/toast";
+import { formatCLP, cn } from "@/lib/utils";
+import { useToast, useToastStore } from "@/lib/store/toast";
 import {
   createOrder,
   editOrder,
@@ -51,6 +49,7 @@ import { ApiError } from "@/lib/api/client";
 import { fetchBranchPosConfig } from "@/lib/api/branches";
 import { fetchDeliveryZones } from "@/lib/api/delivery-zones";
 import { fetchPaymentMethods, createPayment } from "@/lib/api/payments";
+import { PaymentSheet, type PaymentSummary, type SheetPaymentLine } from "@/components/pos/payment-sheet";
 import { searchCustomers, createCustomer, type CustomerPayload } from "@/lib/api/customers";
 import { getCurrentCashRegister } from "@/lib/api/cash-register";
 import { CASH_KEYS } from "@/lib/api/keys";
@@ -82,6 +81,11 @@ type Order = YggdraSchemas["Order"] & {
   delivery_zone?: string | null;
   delivery_zone_id?: number | null;
 };
+/** Número visible de la orden para los avisos ("#123"), o el inicio del id. */
+function orderLabel(order: { id: string; order_number?: string | null }): string {
+  return `#${order.order_number ?? order.id.slice(0, 8)}`;
+}
+
 function useDebounce(value: string, delay = 300) {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -97,7 +101,7 @@ interface CartPanelProps {
   existingOrderId?: string | null;
   existingOrder?: Order | null;
   onOrderRegistered?: (orderType?: "SALE" | "ORDER") => void;
-  onPostSaleOrder?: (order: Order, items: CartItem[]) => void;
+  onPostSaleOrder?: (order: Order, items: CartItem[], payment?: PaymentSummary) => void;
   onClose?: () => void;
   isWaiter?: boolean;
   defaultOrderType?: "SALE" | "ORDER" | "AGREEMENT";
@@ -118,14 +122,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   const clear = useCartStore((s) => s.clear);
   const [editingDiscountItemId, setEditingDiscountItemId] = useState<string | null>(null);
 
-  interface PaymentLine {
-    id: string;
-    payment_method_id: string;
-    amount: string;
-    cash_received?: string;
-  }
-
-  const [payments, setPayments] = useState<PaymentLine[]>([]);
+  // El cobro vive en su propia hoja (PaymentSheet); acá solo se sabe si está abierta.
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [editingNotesItemId, setEditingNotesItemId] = useState<string | null>(null);
   const [draftNotes, setDraftNotes] = useState("");
   const [selectedClient, setSelectedClient] = useState<Customer | null>(null);
@@ -165,11 +163,42 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   }, [items.length]);
 
   function handleRemoveItem(cartItemId: string) {
-    const item = items.find((i) => i.id === cartItemId);
-    if (item?.orderProductId) {
+    const index = items.findIndex((i) => i.id === cartItemId);
+    const item = items[index];
+    if (!item) return;
+    if (item.orderProductId) {
       setRemovedOrderProductIds((prev) => [...prev, item.orderProductId!]);
     }
     removeItem(cartItemId);
+    // Quitar un ítem se puede deshacer durante unos segundos.
+    useToastStore.getState().addToast({
+      message: `Quitaste ${item.product.name}`,
+      variant: "info",
+      duration: 6000,
+      action: {
+        label: "Deshacer",
+        onClick: () => {
+          setItems((prev) => {
+            if (prev.some((i) => i.id === item.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(index, next.length), 0, item);
+            return next;
+          });
+          if (item.orderProductId) {
+            setRemovedOrderProductIds((prev) => prev.filter((id) => id !== item.orderProductId));
+          }
+        },
+      },
+    });
+  }
+
+  // Cantidad escrita a mano (12 unidades, 0,5 kg) en vez de solo + y −.
+  const [editingQtyItemId, setEditingQtyItemId] = useState<string | null>(null);
+  function commitQuantity(cartItemId: string, raw: string) {
+    setEditingQtyItemId(null);
+    const value = parseFloat(raw.replace(",", "."));
+    if (!Number.isFinite(value) || value <= 0) return;
+    updateQuantity(cartItemId, Math.round(value * 1000) / 1000);
   }
 
   const debouncedClientQuery = useDebounce(clientQuery, 300);
@@ -205,21 +234,23 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
   // Al editar una orden existente, cargar cliente, productos y datos de entrega.
   useEffect(() => {
     if (!existingOrder || loadedOrderIdRef.current === existingOrder.id) return;
-    const switchingFromAnotherOrder = loadedOrderIdRef.current != null;
     loadedOrderIdRef.current = existingOrder.id;
     setSelectedClient((existingOrder.client ?? null) as unknown as Customer | null);
     setItems((prev) => {
-      // Al cambiar de cuenta, los ítems que venían de la orden anterior no
-      // pertenecen a esta y se reemplazan; lo que el usuario agregó
-      // manualmente (sin orderProductId) se conserva.
-      const userAdded = switchingFromAnotherOrder
-        ? prev.filter((i) => i.orderProductId == null)
-        : prev;
+      // El POS monta dos CartPanel (el lateral y el del celular) sobre el mismo
+      // carrito. Si el otro ya cargó esta cuenta, no se vuelve a cargar: antes
+      // los productos quedaban duplicados y el total se cobraba al doble.
+      const thisOrderLines = new Set((existingOrder.products ?? []).map((p) => p.id));
+      if (prev.some((i) => i.orderProductId != null && thisOrderLines.has(i.orderProductId))) {
+        return prev;
+      }
+      // Los ítems de otra cuenta se reemplazan; lo que el usuario agregó a
+      // mano (sin orderProductId) se conserva.
+      const userAdded = prev.filter((i) => i.orderProductId == null);
       return [...orderProductsToCartItems(existingOrder.products), ...userAdded];
     });
     // Resetear el estado local que es específico de la orden anterior.
     setRemovedOrderProductIds([]);
-    setPayments([]);
     setDiscountCode("");
     setValidatedDiscount(null);
     const hasDelivery = Boolean(existingOrder.delivery_address || existingOrder.delivery_date);
@@ -407,7 +438,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         toast.warning(
           `Código válido (${result.discount.name}). El monto de este tipo se confirma al registrar la venta.`,
         );
-        resetPayments();
         return;
       }
       const preview = calculateCodeDiscount(result, items, baseForValidate);
@@ -419,7 +449,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         return;
       }
       setValidatedDiscount(result);
-      resetPayments();
     } catch (err) {
       setValidatedDiscount(null);
       toast.error(err instanceof Error ? err.message : "Código de descuento inválido");
@@ -441,35 +470,15 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     return { netAmount: roundedNet, taxAmount: total - roundedNet };
   }, [showTaxBreakdown, total, taxRate]);
 
-  const paidAmount = useMemo(
-    () => payments.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0),
-    [payments],
-  );
-  const remaining = Math.max(0, total - paidAmount);
-  const overpaid = Math.max(0, paidAmount - total);
 
   const canPayExistingOrder = Boolean(
     existingOrderId &&
       existingOrder &&
       (existingOrder.payment_status === "PENDING" || existingOrder.payment_status === "PARTIAL"),
   );
-  const cashPayments = payments.filter((p) => {
-    const method = paymentMethods?.find((m) => m.id === p.payment_method_id);
-    return method?.payment_type === "CASH";
-  });
-  const cashReceivedTotal = cashPayments.reduce(
-    (sum, p) => sum + (parseInt(p.cash_received || "0", 10) || 0),
-    0,
-  );
-  const cashPaidTotal = cashPayments.reduce(
-    (sum, p) => sum + (parseFloat(p.amount) || 0),
-    0,
-  );
-  const change = cashReceivedTotal > cashPaidTotal ? cashReceivedTotal - cashPaidTotal : 0;
 
   const isStaleCashRegister = isBlockingStaleCashRegister(currentCashRegister);
   const chargeableRegister = usableOpenCashRegister(currentCashRegister);
-  const cashRegisterMissing = payments.length > 0 && !chargeableRegister;
   const staleMessage = cashRegisterStaleMessage(currentCashRegister);
 
   const posPaymentMethods = useMemo(
@@ -477,25 +486,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     [paymentMethods],
   );
 
-  function addPayment() {
-    const firstMethod = posPaymentMethods[0];
-    setPayments((prev) => [
-      ...prev,
-      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, payment_method_id: firstMethod?.id ?? "", amount: remaining.toFixed(0) },
-    ]);
-  }
-
-  function removePayment(id: string) {
-    setPayments((prev) => prev.filter((p) => p.id !== id));
-  }
-
-  function updatePayment(id: string, patch: Partial<PaymentLine>) {
-    setPayments((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-  }
-
-  function resetPayments() {
-    setPayments([]);
-  }
 
   function resetDelivery() {
     setDeliveryMode("pickup");
@@ -510,7 +500,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     setDeliveryCost(fee > 0 ? String(Math.round(fee)) : "");
   }
 
-  async function handleSaveExistingOrder(redirectToPay: boolean) {
+  async function handleSaveExistingOrder(
+    redirectToPay: boolean,
+    pays: SheetPaymentLine[] = [],
+    summary?: PaymentSummary,
+  ) {
     if (!existingOrderId || saving) return;
     if (items.length === 0) {
       toast.error("La orden debe tener al menos un producto.");
@@ -545,7 +539,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       }
 
       if (redirectToPay) {
-        await processExistingOrderPayments(existingOrderId);
+        await processExistingOrderPayments(existingOrderId, pays, summary);
         return;
       }
 
@@ -553,6 +547,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       setRemovedOrderProductIds([]);
       setDiscountCode("");
       setValidatedDiscount(null);
+      toast.success(`${order.order_type === "ORDER" ? "Orden" : "Cuenta"} ${orderLabel(order)} actualizada.`);
       onOrderRegistered?.(order.order_type === "ORDER" ? "ORDER" : "SALE");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error al actualizar la orden");
@@ -561,7 +556,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     }
   }
 
-  async function processExistingOrderPayments(orderId: string) {
+  async function processExistingOrderPayments(
+    orderId: string,
+    payments: SheetPaymentLine[],
+    summary?: PaymentSummary,
+  ) {
     if (isStaleCashRegister) {
       toast.error(staleMessage);
       return;
@@ -612,10 +611,9 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
 
       const updated = await fetchOrder(orderId);
-      onPostSaleOrder?.(updated, [...items]);
+      onPostSaleOrder?.(updated, [...items], summary);
       clear();
       setRemovedOrderProductIds([]);
-      resetPayments();
       setSelectedClient(null);
       setDiscountCode("");
       setValidatedDiscount(null);
@@ -626,7 +624,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     }
   }
 
-  async function handleRegister() {
+  async function handleRegister(payments: SheetPaymentLine[] = [], summary?: PaymentSummary) {
     if (items.length === 0 || saving) return;
     if (existingOrderId) {
       await handleSaveExistingOrder(false);
@@ -727,7 +725,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         queryClient.invalidateQueries({ queryKey: ["open-accounts"] });
         queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
         clear();
-        resetPayments();
         setSelectedClient(null);
         setDiscountCode("");
         setValidatedDiscount(null);
@@ -762,9 +759,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         // delegar el modal de comprobantes al padre.
         queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-        onPostSaleOrder?.(order, [...items]);
+        onPostSaleOrder?.(order, [...items], summary);
         clear();
-        resetPayments();
         setSelectedClient(null);
         setDiscountCode("");
         setValidatedDiscount(null);
@@ -776,11 +772,18 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
       queryClient.invalidateQueries({ queryKey: ["products"], refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       clear();
-      resetPayments();
       setSelectedClient(null);
       setDiscountCode("");
       setValidatedDiscount(null);
       resetDelivery();
+      // Sin pago no hay cobro: se avisa que quedó guardada y dónde encontrarla.
+      toast.success(
+        orderType === "ORDER"
+          ? isWaiter
+            ? `Pedido ${orderLabel(order)} guardado.`
+            : `Orden ${orderLabel(order)} guardada.`
+          : `Cuenta abierta ${orderLabel(order)} guardada, sin cobrar. Cóbrala desde Cuentas.`,
+      );
       onOrderRegistered?.(orderType === "AGREEMENT" ? "SALE" : orderType);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -816,7 +819,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         toast.warning(
           `Código válido (${result.discount.name}). El monto de este tipo se confirma al registrar la venta.`,
         );
-        resetPayments();
         return;
       }
       const preview = calculateCodeDiscount(result, items, baseForValidate);
@@ -828,7 +830,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
         return;
       }
       setValidatedDiscount(result);
-      resetPayments();
     } catch (err) {
       setValidatedDiscount(null);
       toast.error(err instanceof Error ? err.message : "Código de descuento inválido");
@@ -852,15 +853,27 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
 
   const willBeOrder = !existingOrderId && defaultOrderType === "ORDER";
 
+  // Se puede cobrar en una venta nueva (no orden ni mesero) o en una cuenta pendiente.
+  const canCharge = !isWaiter && (existingOrderId ? canPayExistingOrder : defaultOrderType !== "ORDER");
+
   const canRegister = existingOrderId
     ? items.length > 0 && !saving
-    : items.length > 0 &&
-      !saving &&
-      !cashRegisterMissing &&
-      !isStaleCashRegister &&
-      (payments.length === 0 || paidAmount >= total);
+    : items.length > 0 && !saving && !isStaleCashRegister;
 
-  const hasPendingPayment = payments.length > 0 && paidAmount < total;
+  const chargeBlockedReason = isStaleCashRegister
+    ? staleMessage
+    : !chargeableRegister
+      ? "Debes abrir una caja antes de cobrar."
+      : null;
+
+  async function handleSheetConfirm(lines: SheetPaymentLine[], summary: PaymentSummary) {
+    if (existingOrderId) {
+      await handleSaveExistingOrder(true, lines, summary);
+    } else {
+      await handleRegister(lines, summary);
+    }
+    setSheetOpen(false);
+  }
 
   function renderClientField({ showCloseButton = false }: { showCloseButton?: boolean } = {}) {
     return (
@@ -1007,20 +1020,35 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
     if (defaultOrderType === "ORDER") {
       return { label: "Nueva orden", icon: ClipboardList, color: "text-primary bg-primary/10" };
     }
-    if (payments.length > 0) {
-      return { label: "Venta al contado", icon: Receipt, color: "text-primary bg-primary/10" };
-    }
     if (isWaiter) {
       return { label: "Nuevo pedido", icon: ClipboardList, color: "text-primary bg-primary/10" };
     }
     return { label: "Nueva venta", icon: Receipt, color: "text-primary bg-primary/10" };
-  }, [existingOrderId, existingOrder, defaultOrderType, payments.length, isWaiter]);
+  }, [existingOrderId, existingOrder, defaultOrderType, isWaiter]);
 
   const ModeIcon = modeConfig.icon;
 
+  // F2 abre el cobro desde el panel visible (hay uno lateral y otro en celular).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const chargeShortcutReady = canCharge && items.length > 0 && !saving && !isStaleCashRegister;
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "F2" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
+      e.preventDefault();
+      if (chargeShortcutReady) setSheetOpen(true);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chargeShortcutReady]);
+  // En venta rápida sin cliente, "Descuento" vive en la misma fila que
+  // "Consumidor final" para no gastar otra línea del panel.
+  const consumerRowHasDiscount =
+    !willBeOrder && !existingOrderId && !selectedClient && !showClientSection && !validatedDiscount;
+
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-3">
+    <div ref={rootRef} className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 bg-background px-4 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl", modeConfig.color.split(" ")[1])}>
             <ModeIcon className={cn("h-4 w-4", modeConfig.color.split(" ")[0])} />
@@ -1092,8 +1120,8 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
           </div>
         ) : (
           <>
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <ul className="flex flex-col gap-2.5">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-1">
+              <ul className="flex flex-col">
                 <AnimatePresence>
                   {[...items].reverse().map((item, index) => (
                     <motion.li
@@ -1108,37 +1136,37 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                         damping: 26,
                         delay: index * 0.02,
                       }}
-                      className="rounded-xl border border-border/60 bg-background p-3 shadow-sm"
+                      className="border-b border-border/50 py-2.5 last:border-b-0"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="line-clamp-2 text-sm font-semibold leading-snug">{item.product.name}</p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            {formatCLP(item.product.price)} c/u
-                          </p>
-                          {item.modifiers.length > 0 && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {item.modifiers.map((m) => (
-                                <span
-                                  key={m.modifierOptionId}
-                                  className="text-[10px] text-muted-foreground"
-                                >
-                                  {m.groupName}: {m.name}
-                                  {m.surcharge > 0 && (
-                                    <span className="ml-1">+{formatCLP(m.surcharge)}</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <div className="mt-1.5">
+                        <p className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug">{item.product.name}</p>
+                        <span className="shrink-0 text-sm font-bold tabular-nums">{formatCLP(cartItemTotal(item))}</span>
+                      </div>
+                      {item.modifiers.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {item.modifiers.map((m) => (
+                            <span
+                              key={m.modifierOptionId}
+                              className="text-[10px] text-muted-foreground"
+                            >
+                              {m.groupName}: {m.name}
+                              {m.surcharge > 0 && (
+                                <span className="ml-1">+{formatCLP(m.surcharge)}</span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCLP(item.product.price)} c/u</span>
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-0 gap-y-1">
                             {editingNotesItemId === item.id ? (
                               <motion.div
                                 initial={{ opacity: 0, height: 0 }}
                                 animate={{ opacity: 1, height: "auto" }}
                                 exit={{ opacity: 0, height: 0 }}
                                 transition={{ duration: 0.15 }}
-                                className="overflow-hidden"
+                                className="w-full overflow-hidden"
                               >
                                 <div className="rounded-lg border border-primary/20 bg-primary/5 p-2">
                                   <textarea
@@ -1204,104 +1232,120 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                                   setDraftNotes("");
                                   setEditingNotesItemId(item.id);
                                 }}
-                                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-primary"
+                                aria-label={`Agregar nota a ${item.product.name}`}
+                                title="Agregar nota"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
                               >
-                                <Pencil className="h-3 w-3" />
-                                Agregar nota
+                                <Pencil className="h-3.5 w-3.5" />
                               </button>
                             )}
+                            {!item.notes?.includes("Parte de combo") && (
+                              <div className="flex items-center gap-1">
+                                {editingDiscountItemId === item.id ? (
+                                  <>
+                                    <Input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step="1"
+                                      defaultValue={item.discountPercentage || ""}
+                                      autoFocus
+                                      aria-label={`Descuento % de ${item.product.name}`}
+                                      className="h-7 w-14 text-[11px] tabular-nums"
+                                      onBlur={(e) => {
+                                        const raw = parseFloat(e.target.value);
+                                        const pct = Number.isFinite(raw)
+                                          ? Math.max(0, Math.min(100, raw))
+                                          : 0;
+                                        setItemDiscount(item.id, pct);
+                                        setEditingDiscountItemId(null);
+                                        if (validatedDiscount) {
+                                          setValidatedDiscount(null);
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          (e.target as HTMLInputElement).blur();
+                                        }
+                                        if (e.key === "Escape") {
+                                          setEditingDiscountItemId(null);
+                                        }
+                                      }}
+                                    />
+                                    <span className="text-[10px] text-muted-foreground">%</span>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingDiscountItemId(item.id)}
+                                    className={cn(
+                                      "inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors",
+                                      item.discountPercentage > 0
+                                        ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
+                                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                                    )}
+                                    title="Descuento por línea"
+                                    aria-label={`Editar descuento de ${item.product.name}`}
+                                  >
+                                    <Percent className="h-3.5 w-3.5" />
+                                    {item.discountPercentage > 0 ? `${item.discountPercentage}%` : null}
+                                  </button>
+                                )}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1">
                           <div className="inline-flex items-center overflow-hidden rounded-lg border border-border/60 bg-background">
                             <button
                               type="button"
                               onClick={() => updateQuantity(item.id, item.quantity - 1)}
                               aria-label="Disminuir cantidad"
-                              className="flex h-10 w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="w-8 text-center text-sm font-semibold tabular-nums">
-                              {item.quantity}
-                            </span>
+                            {editingQtyItemId === item.id ? (
+                              <input
+                                autoFocus
+                                inputMode="decimal"
+                                defaultValue={String(item.quantity)}
+                                aria-label={`Cantidad de ${item.product.name}`}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onBlur={(e) => commitQuantity(item.id, e.currentTarget.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") e.currentTarget.blur();
+                                  if (e.key === "Escape") setEditingQtyItemId(null);
+                                }}
+                                className="h-9 w-8 bg-primary/5 px-0 text-center text-sm font-semibold tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingQtyItemId(item.id)}
+                                aria-label={`Cantidad de ${item.product.name}: ${item.quantity}. Tocar para escribir`}
+                                title="Tocar para escribir la cantidad"
+                                className="h-9 w-8 px-0 text-center text-sm font-semibold tabular-nums underline-offset-4 hover:bg-muted hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                              >
+                                {item.quantity}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => updateQuantity(item.id, item.quantity + 1)}
                               aria-label="Aumentar cantidad"
-                              className="flex h-10 w-10 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              className="flex h-9 w-9 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                               <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold tabular-nums">
-                              {formatCLP(cartItemTotal(item))}
-                            </span>
-                            <button
-                              onClick={() => handleRemoveItem(item.id)}
-                              aria-label={`Quitar ${item.product.name}`}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          </div>
-                          {!item.notes?.includes("Parte de combo") && (
-                            <div className="flex items-center gap-1">
-                              {editingDiscountItemId === item.id ? (
-                                <>
-                                  <Input
-                                    type="number"
-                                    min={0}
-                                    max={100}
-                                    step="1"
-                                    defaultValue={item.discountPercentage || ""}
-                                    autoFocus
-                                    aria-label={`Descuento % de ${item.product.name}`}
-                                    className="h-7 w-14 text-[11px] tabular-nums"
-                                    onBlur={(e) => {
-                                      const raw = parseFloat(e.target.value);
-                                      const pct = Number.isFinite(raw)
-                                        ? Math.max(0, Math.min(100, raw))
-                                        : 0;
-                                      setItemDiscount(item.id, pct);
-                                      setEditingDiscountItemId(null);
-                                      if (validatedDiscount) {
-                                        setValidatedDiscount(null);
-                                      }
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter") {
-                                        (e.target as HTMLInputElement).blur();
-                                      }
-                                      if (e.key === "Escape") {
-                                        setEditingDiscountItemId(null);
-                                      }
-                                    }}
-                                  />
-                                  <span className="text-[10px] text-muted-foreground">%</span>
-                                </>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingDiscountItemId(item.id)}
-                                  className={cn(
-                                    "inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                                    item.discountPercentage > 0
-                                      ? "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15"
-                                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                                  )}
-                                  title="Descuento por línea"
-                                  aria-label={`Editar descuento de ${item.product.name}`}
-                                >
-                                  <Percent className="h-3 w-3" />
-                                  {item.discountPercentage > 0
-                                    ? `${item.discountPercentage}%`
-                                    : "Desc."}
-                                </button>
-                              )}
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item.id)}
+                            aria-label={`Quitar ${item.product.name}`}
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
                         </div>
                       </div>
                     </motion.li>
@@ -1310,7 +1354,7 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               </ul>
             </div>
 
-            <div className="flex shrink-0 flex-col gap-3 overflow-y-auto border-t border-border/60 bg-muted/10 p-4 max-h-[42vh]">
+            <div className="flex shrink-0 flex-col gap-2 overflow-y-auto border-t border-border/60 bg-muted/10 px-4 py-3 max-h-[38vh]">
               {willBeOrder || existingOrderId ? (
                 renderClientField()
               ) : selectedClient ? (
@@ -1332,23 +1376,39 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               ) : showClientSection ? (
                 renderClientField({ showCloseButton: true })
               ) : (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
+                <div className="@container flex items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 py-1.5 pl-3 pr-1.5">
                   <span
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground"
+                    className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground"
                     data-testid="pos-consumidor-final"
                   >
-                    <User className="h-3.5 w-3.5 text-primary" />
-                    Consumidor final
+                    <User className="h-3.5 w-3.5 shrink-0 text-primary" />
+                    <span className="truncate">Consumidor final</span>
                   </span>
+                  <span className="flex-1" />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-8 shrink-0 text-xs"
+                    className="h-9 shrink-0 gap-1 px-2.5 text-xs"
                     onClick={() => setShowClientSection(true)}
                   >
-                    Elegir cliente
+                    Cliente
                   </Button>
+                  {!showDiscountSection && !validatedDiscount && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 shrink-0 gap-1 px-2.5 text-xs"
+                      onClick={() => setShowDiscountSection(true)}
+                      aria-label="Descuento"
+                      title="Descuento"
+                    >
+                      <Tag className="h-3.5 w-3.5" />
+                      {/* En paneles angostos queda solo el ícono para que se lea "Consumidor final". */}
+                      <span className="hidden @[22rem]:inline">Descuento</span>
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -1460,11 +1520,11 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
 
               {/* Descuentos */}
               <div className="flex flex-col gap-1.5">
-                {!showDiscountSection ? (
+                {!showDiscountSection && consumerRowHasDiscount ? null : !showDiscountSection ? (
                   <button
                     type="button"
                     onClick={() => setShowDiscountSection(true)}
-                    className="inline-flex items-center gap-1.5 self-start text-[11px] font-medium text-primary hover:underline"
+                    className="inline-flex min-h-8 items-center gap-1.5 self-start text-xs font-medium text-primary hover:underline"
                   >
                     <Tag className="h-3 w-3" />
                     {validatedDiscount?.discount
@@ -1559,141 +1619,6 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
                 )}
               </div>
 
-              {!isWaiter && (!existingOrderId || canPayExistingOrder) && (
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                      <Banknote className="h-3 w-3" />
-                      Pagos
-                    </label>
-                    {payments.length > 0 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 text-xs"
-                        onClick={addPayment}
-                      >
-                        <Plus className="mr-1 h-3 w-3" />
-                        Otro pago
-                      </Button>
-                    )}
-                  </div>
-                  {payments.length === 0 && (
-                    <Button type="button" onClick={addPayment} className="w-full">
-                      <Plus className="mr-1.5 h-4 w-4" />
-                      Agregar pago
-                    </Button>
-                  )}
-
-                  {payments.length > 0 && (
-                    <div className="flex flex-col gap-2">
-                      {payments.map((payment) => {
-                        const method = paymentMethods?.find((m) => m.id === payment.payment_method_id);
-                        const isCash = method?.payment_type === "CASH";
-                        return (
-                          <div
-                            key={payment.id}
-                            className="flex flex-col gap-2 rounded-lg bg-background p-2.5"
-                          >
-                            <div className="flex items-end gap-2">
-                              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">Método</label>
-                                <div className="relative">
-                                  <select
-                                    value={payment.payment_method_id}
-                                    onChange={(e) =>
-                                      updatePayment(payment.id, {
-                                        payment_method_id: e.target.value,
-                                        cash_received: undefined,
-                                      })
-                                    }
-                                    className="h-8 w-full appearance-none rounded-lg border border-border/60 bg-background pl-2 pr-7 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                                  >
-                                    {posPaymentMethods.map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        {paymentTypeLabel(m.payment_type) || m.name || m.payment_type}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                                </div>
-                              </div>
-                              <div className="flex w-24 flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">Pago</label>
-                                <Input
-                                  type="number"
-                                  min={0}
-                                  step="1"
-                                  value={payment.amount ? Math.round(parseFloat(payment.amount)).toString() : ""}
-                                  onChange={(e) =>
-                                    updatePayment(payment.id, { amount: e.target.value })
-                                  }
-                                  placeholder="0"
-                                  className="h-8 text-xs tabular-nums"
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => removePayment(payment.id)}
-                                aria-label="Quitar pago"
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-danger"
-                              >
-                                <X className="h-4 w-4" />
-                              </button>
-                            </div>
-                            {isCash && (
-                              <div className="flex flex-col gap-0.5">
-                                <label className="text-[10px] text-muted-foreground">
-                                  Efectivo recibido
-                                </label>
-                                <Input
-                                  value={payment.cash_received ? formatCLP(parseInt(payment.cash_received || "0", 10) || 0) : ""}
-                                  onChange={(e) =>
-                                    updatePayment(payment.id, {
-                                      cash_received: e.target.value.replace(/[^0-9]/g, ""),
-                                    })
-                                  }
-                                  placeholder="0"
-                                  className="h-8 text-xs tabular-nums"
-                                  inputMode="numeric"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {payments.length > 0 && (
-                    <div className="flex flex-col gap-0.5 text-xs">
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Pagado</span>
-                        <span className="tabular-nums">{formatCLP(paidAmount)}</span>
-                      </div>
-                      {remaining > 0 && (
-                        <div className="flex items-center justify-between font-medium text-amber-700">
-                          <span>Pendiente</span>
-                          <span className="tabular-nums">{formatCLP(remaining)}</span>
-                        </div>
-                      )}
-                      {overpaid > 0 && (
-                        <div className="flex items-center justify-between font-medium text-emerald-700">
-                          <span>Sobrepago / vuelto</span>
-                          <span className="tabular-nums">{formatCLP(overpaid)}</span>
-                        </div>
-                      )}
-                      {change > 0 && (
-                        <div className="flex items-center justify-between font-medium text-emerald-700">
-                          <span>Vuelto efectivo</span>
-                          <span className="tabular-nums">{formatCLP(change)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           </>
         )}
@@ -1708,31 +1633,19 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
             </a>
           </div>
         )}
-        {((!existingOrderId && cashRegisterMissing) || (canPayExistingOrder && !chargeableRegister)) &&
-          !isStaleCashRegister && (
+        {canCharge && !chargeableRegister && !isStaleCashRegister && items.length > 0 && (
           <p className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700">
             Debes abrir una caja antes de cobrar.
           </p>
         )}
-        {chargeableRegister && cashRegisterChargeLabel(chargeableRegister) && (
-          <p className="text-xs text-muted-foreground">
-            Se cobrará en{" "}
-            <span className="font-medium text-foreground">
-              {cashRegisterChargeLabel(chargeableRegister)}
-            </span>
-          </p>
-        )}
-        {hasPendingPayment && (
-          <p className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700">
-            Faltan {formatCLP(remaining)} para completar el pago.
-          </p>
-        )}
 
         <div className="flex flex-col gap-1 text-xs">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span>Subtotal</span>
-            <span className="tabular-nums">{formatCLP(subtotal)}</span>
-          </div>
+          {(comboDiscounts > 0 || manualLineDiscounts > 0 || codeDiscount > 0 || deliveryCostAmount > 0) && (
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span>Subtotal</span>
+              <span className="tabular-nums">{formatCLP(subtotal)}</span>
+            </div>
+          )}
           {comboDiscounts > 0 && (
             <div className="flex items-center justify-between text-emerald-700">
               <span>Desc. por combo</span>
@@ -1761,64 +1674,73 @@ export default function CartPanel({ stationId, selectedTable, existingOrderId, e
               <span className="tabular-nums">{formatCLP(deliveryCostAmount)}</span>
             </div>
           )}
-          {showTaxBreakdown && (
-            <div className="flex flex-col gap-1 border-t border-border/60 pt-2 text-muted-foreground">
-              <div className="flex items-center justify-between">
-                <span>Neto</span>
-                <span className="tabular-nums">{formatCLP(netAmount)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Impuesto ({taxRate}%)</span>
-                <span className="tabular-nums">{formatCLP(taxAmount)}</span>
-              </div>
-            </div>
-          )}
-          <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-3 py-2">
-            <span className="text-sm font-semibold">Total</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-sm font-semibold">
+              Total
+              {showTaxBreakdown && (
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground" title={`Neto ${formatCLP(netAmount)}`}>
+                  incluye {formatCLP(taxAmount)} de IVA ({taxRate}%)
+                </span>
+              )}
+            </span>
             <span className="text-2xl font-bold tabular-nums text-foreground">{formatCLP(total)}</span>
           </div>
         </div>
 
-        {existingOrderId ? (
+        {canCharge ? (
           <div className="flex flex-col gap-2">
-            {payments.length > 0 ? (
-              <Button
-                size="lg"
-                disabled={saving || isStaleCashRegister || (payments.length > 0 && !chargeableRegister)}
-                isLoading={saving}
-                onClick={() => handleSaveExistingOrder(true)}
-                className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {saving ? "Guardando…" : canPayExistingOrder ? `Pagar ${formatCLP(total)}` : "Guardar y pagar"}
-              </Button>
-            ) : (
-              <Button
-                size="lg"
-                disabled={saving}
-                isLoading={saving}
-                onClick={() => handleSaveExistingOrder(false)}
-                className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {saving ? "Guardando…" : "Actualizar orden"}
-              </Button>
-            )}
+            <Button
+              size="lg"
+              disabled={items.length === 0 || saving || isStaleCashRegister}
+              isLoading={saving && sheetOpen}
+              onClick={() => setSheetOpen(true)}
+              data-testid="pos-charge"
+              aria-keyshortcuts="F2"
+              title="Cobrar (F2)"
+              className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {`Cobrar ${formatCLP(total)}`}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!canRegister}
+              isLoading={saving && !sheetOpen}
+              onClick={() => (existingOrderId ? handleSaveExistingOrder(false) : handleRegister())}
+              data-testid="pos-save-open-account"
+              className="h-11 text-sm font-medium"
+            >
+              {existingOrderId ? "Guardar cambios sin cobrar" : "Dejar como cuenta abierta"}
+            </Button>
           </div>
+        ) : existingOrderId ? (
+          <Button
+            size="lg"
+            disabled={saving}
+            isLoading={saving}
+            onClick={() => handleSaveExistingOrder(false)}
+            className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {saving ? "Guardando…" : "Actualizar orden"}
+          </Button>
         ) : (
-          <Button size="lg" disabled={!canRegister} isLoading={saving} onClick={handleRegister} className="h-12 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring">
-            {saving ? (
-              isWaiter || payments.length === 0 ? "Guardando…" : "Cobrando…"
-            ) : defaultOrderType === "ORDER" ? (
-              "Guardar orden"
-            ) : isWaiter ? (
-              "Guardar pedido"
-            ) : payments.length > 0 ? (
-              `Cobrar ${formatCLP(total)}`
-            ) : (
-              "Guardar venta"
-            )}
+          <Button size="lg" disabled={!canRegister} isLoading={saving} onClick={() => handleRegister()} className="h-14 text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring">
+            {saving ? "Guardando…" : isWaiter ? "Guardar pedido" : "Guardar orden"}
           </Button>
         )}
       </div>
+
+      {canCharge && (
+        <PaymentSheet
+          open={sheetOpen}
+          onClose={() => setSheetOpen(false)}
+          total={total}
+          methods={posPaymentMethods}
+          blockedReason={chargeBlockedReason}
+          chargeLabel={chargeableRegister ? cashRegisterChargeLabel(chargeableRegister) : null}
+          busy={saving}
+          onConfirm={handleSheetConfirm}
+        />
+      )}
 
       {createModalOpen && (
         <CustomerCreateModal

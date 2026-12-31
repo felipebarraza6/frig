@@ -31,6 +31,8 @@ Acciones disponibles: ver atajos, cambiar de sucursal (si tienes más de una) y 
 |-------|----------|
 | Enter | En el buscador del catálogo, agrega el producto encontrado |
 | Mod + Enter | Guarda la nota de un ítem del carrito |
+| F2 | Cobra la cuenta: abre la pantalla de cobro |
+| / | Va al buscador del catálogo, si no estás escribiendo en un campo |
 
 ## Salón 3D (vista de salón del terminal)
 

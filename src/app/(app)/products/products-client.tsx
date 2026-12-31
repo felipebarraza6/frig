@@ -40,7 +40,8 @@ import { useDownloadFile, exportFilename } from "@/lib/hooks/useDownloadFile";
 import { useBranchProductTypes } from "@/lib/hooks/useBranchProductTypes";
 import { useCategoryOptions } from "@/lib/hooks/useCategoryOptions";
 import { useToast } from "@/lib/store/toast";
-import { useCurrentBranch, useIsModuleEnabledFromConfig } from "@/lib/store/session";
+import { useCurrentBranch, useIsModuleEnabledFromConfig, useIsRecipesEnabled } from "@/lib/store/session";
+import { useBranchRecipeMaps } from "@/lib/hooks/useBranchRecipeMaps";
 import { AnimatedOverlay } from "@/components/ui/animated-overlay";
 
 import type { YggdraProduct, YggdraSchemas } from "@/lib/api/types";
@@ -347,11 +348,17 @@ export function ProductsClient() {
   const products = useMemo(() => page?.results ?? [], [page]);
   const totalProducts = page?.count ?? 0;
 
-  const recipesByProductId = useMemo(() => new Map<number, YggdraSchemas["Recipe"]>(), []);
-  const ingredientsByRecipeId = useMemo(
-    () => new Map<string, YggdraSchemas["RecipeIngredient"][]>(),
-    [],
-  );
+  // Recetas de la sucursal para mostrar cuál usa cada producto compuesto.
+  // Antes los mapas se creaban vacíos y todos los compuestos decían "Sin receta".
+  const hasCompoundProducts = products.some((p) => p.product_type === "RECIPE_BASED");
+  const recipesEnabled = useIsRecipesEnabled();
+  const {
+    recipesByProductId,
+    ingredientsByRecipeId,
+    isLoading: loadingRecipes,
+  } = useBranchRecipeMaps(hasCompoundProducts);
+  // Solo se afirma "Sin receta" cuando las recetas cargaron y de verdad no hay una.
+  const recipesReady = recipesEnabled && !loadingRecipes;
 
   const toggleActive = useMutation({
     mutationFn: ({ id, isActive }: { id: number; isActive: boolean }) =>
@@ -736,7 +743,8 @@ export function ProductsClient() {
                             {p.product_type === "RECIPE_BASED" ? (
                               <div className="max-w-[200px]">
                                 <span className="inline-flex items-center rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                                  {recipesByProductId.get(p.id)?.name ?? "Sin receta"}
+                                  {recipesByProductId.get(p.id)?.name ??
+                                    (recipesReady ? "Sin receta" : productTypeLabel(p.product_type))}
                                 </span>
                                 {ingredientsByRecipeId.get(recipesByProductId.get(p.id)?.id ?? "")?.length ? (
                                   <p className="mt-1 truncate text-xs">

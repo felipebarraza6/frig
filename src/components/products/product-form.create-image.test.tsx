@@ -56,7 +56,7 @@ function renderCreateForm() {
     defaultOptions: { queries: { retry: false } },
   });
   const onClose = vi.fn();
-  const onSubmit = vi.fn(async () => ({ id: 384, name: "Café" }));
+  const onSubmit = vi.fn(async (_payload: unknown, _id?: number) => ({ id: 384, name: "Café" }));
   render(
     <QueryClientProvider client={client}>
       <ProductForm onClose={onClose} onSubmit={onSubmit as never} />
@@ -130,7 +130,25 @@ describe("ProductForm crear con imagen", () => {
     await waitFor(() => {
       expect(useToastStore.getState().toasts.some((t) => t.variant === "error")).toBe(true);
     });
-    expect(screen.getByText("No se pudo guardar la imagen")).toBeTruthy();
+    expect(screen.getByText(/No se pudo guardar la imagen/)).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("al reintentar tras fallar la imagen guarda el mismo producto en vez de crear otro", async () => {
+    galleryStatus = 400;
+    const { onClose, onSubmit } = renderCreateForm();
+    await chooseImageAndPrice();
+
+    await waitFor(() => expect(screen.getByText(/ya quedó creado/)).toBeTruthy());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit.mock.calls[0][1]).toBeUndefined();
+
+    galleryStatus = 200;
+    fireEvent.submit(screen.getByRole("button", { name: "Guardar" }).closest("form")!);
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    // Segundo intento: actualiza el producto 384 ya creado.
+    expect(onSubmit.mock.calls[1][1]).toBe(384);
   });
 });

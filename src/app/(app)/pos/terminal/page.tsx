@@ -32,14 +32,20 @@ import {
   AlertTriangle,
   Settings2,
   Package,
+  Image as ImageIcon,
+  MoreHorizontal,
+  LayoutGrid,
+  List as ListIcon,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import CartPanel from "@/components/pos/cart-panel";
-import { ProductCard } from "@/components/pos/product-card";
+import { ProductCard, type CatalogView } from "@/components/pos/product-card";
+import { isTypingTarget } from "@/lib/keyboard";
 import { ProductCardSkeletonGrid } from "@/components/pos/product-card-skeleton";
 import { PostSaleModal } from "@/components/pos/post-sale-modal";
+import type { PaymentSummary } from "@/components/pos/payment-sheet";
 import OrderCollectModal from "@/components/orders/order-collect-modal";
 import {
   useProducts,
@@ -136,6 +142,13 @@ function numberValue(v: string): string {
 function toDecimal(v: string): string {
   return (parseInt(v || "0", 10) || 0).toFixed(2);
 }
+
+const CATALOG_VIEW_KEY = "frig.pos.catalog-view";
+const CATALOG_VIEWS: { view: CatalogView; label: string; Icon: typeof LayoutGrid }[] = [
+  { view: "photo", label: "Fotos", Icon: ImageIcon },
+  { view: "compact", label: "Cuadrícula", Icon: LayoutGrid },
+  { view: "row", label: "Lista", Icon: ListIcon },
+];
 
 export default function PosPage() {
   const branch = useCurrentBranch();
@@ -241,6 +254,7 @@ export default function PosPage() {
   });
   const [postSaleOrder, setPostSaleOrder] = useState<Order | null>(null);
   const [postSaleItems, setPostSaleItems] = useState<CartItem[]>([]);
+  const [postSalePayment, setPostSalePayment] = useState<PaymentSummary | undefined>(undefined);
 
   // Modal rápido para abrir cuenta con cliente en el POS.
   const [showAccountClientModal, setShowAccountClientModal] = useState(false);
@@ -278,9 +292,10 @@ export default function PosPage() {
   const _isOpenAccountMode = useMemo(() => openAccountParam && Boolean(queryOrderId), [openAccountParam, queryOrderId]);
   const isOrderMode = useMemo(() => queryOrderType === "ORDER", [queryOrderType]);
 
-  function handlePostSaleOrder(order: Order, items?: CartItem[]) {
+  function handlePostSaleOrder(order: Order, items?: CartItem[], payment?: PaymentSummary) {
     setPostSaleOrder(order);
     setPostSaleItems(items ?? []);
+    setPostSalePayment(payment);
     queryClient.invalidateQueries({ queryKey: ["cash-register"] });
     queryClient.invalidateQueries({ queryKey: ["orders", "open-accounts", "pos-terminal"] });
     queryClient.invalidateQueries({ queryKey: ["orders", "pending-deliveries", "pos-terminal"] });
@@ -289,6 +304,7 @@ export default function PosPage() {
   function handleClosePostSale() {
     setPostSaleOrder(null);
     setPostSaleItems([]);
+    setPostSalePayment(undefined);
     clearCart();
     resetPosContext();
   }
@@ -439,6 +455,16 @@ export default function PosPage() {
     Math.max(0, cartSubtotal(s.items) - cartDiscountTotal(s.items)),
   );
   const clearCart = useCartStore((s) => s.clear);
+  // Unidades de cada producto que ya van en la cuenta: la tarjeta lo muestra
+  // para que el toque tenga respuesta aunque la cuenta esté cerrada (celular).
+  const cartItemsForBadges = useCartStore((s) => s.items);
+  const inCartByProduct = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const item of cartItemsForBadges) {
+      map.set(item.product.id, (map.get(item.product.id) ?? 0) + item.quantity);
+    }
+    return map;
+  }, [cartItemsForBadges]);
 
   const { data: products, isLoading: productsLoading, error: productsError } =
     useProducts();
@@ -741,11 +767,65 @@ export default function PosPage() {
     return counts;
   }, [baseFiltered]);
 
+  // Vista del catálogo: la que eligió el cajero en este equipo, o automática
+  // (con fotos solo si al menos la mitad de lo visible tiene foto).
+  const [catalogViewPref, setCatalogViewPref] = useState<CatalogView | null>(() => {
+    if (typeof window === "undefined") return null;
+    const saved = window.localStorage.getItem(CATALOG_VIEW_KEY);
+    return saved === "photo" || saved === "compact" || saved === "row" ? saved : null;
+  });
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    function onPointer(e: MouseEvent) {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
+  // "/" lleva al buscador visible del catálogo (fuera de un campo de texto).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      const input = ["pos-catalog-search", "pos-catalog-search-mobile"]
+        .map((id) => document.getElementById(id) as HTMLInputElement | null)
+        .find((el) => el && el.offsetParent !== null);
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  function chooseCatalogView(view: CatalogView) {
+    setCatalogViewPref(view);
+    try {
+      window.localStorage.setItem(CATALOG_VIEW_KEY, view);
+    } catch {
+      // sin almacenamiento: vale solo para esta sesión
+    }
+  }
+
   const filtered = useMemo(() => {
     if (activeCategory === "combos") return [];
     if (activeCategory === null) return baseFiltered;
     return baseFiltered.filter((p) => p.categoryId === activeCategory);
   }, [baseFiltered, activeCategory]);
+
+  // Automática: si casi nada tiene foto, el recuadro vacío solo ocupa espacio.
+  const photoShare = useMemo(() => {
+    if (baseFiltered.length === 0) return 0;
+    return baseFiltered.filter((p) => Boolean(p.image)).length / baseFiltered.length;
+  }, [baseFiltered]);
+  const catalogView: CatalogView = catalogViewPref ?? (photoShare >= 0.5 ? "photo" : "compact");
 
   const filteredCombos = useMemo(() => {
     if (!combos) return [];
@@ -980,8 +1060,17 @@ export default function PosPage() {
       ) ?? 0,
     [existingOrder],
   );
-  const displayCartTotal = cartTotal + existingOrderTotal;
-  const displayItemCount = itemCount + existingItemCount;
+  // Al abrir una cuenta, sus productos se cargan en el carrito: entonces el
+  // total del carrito ya los incluye y sumar el de la orden lo duplicaba.
+  const cartHasOrderLines = useCartStore((s) => s.items.some((i) => i.orderProductId != null));
+  const displayCartTotal = cartHasOrderLines ? cartTotal : cartTotal + existingOrderTotal;
+  const displayItemCount = cartHasOrderLines ? itemCount : itemCount + existingItemCount;
+  // Verbo de la barra fija en celular: el mesero y las órdenes no cobran.
+  const mobileCheckoutVerb = isWaiter
+    ? "Ver pedido"
+    : isOrderMode
+      ? "Ver orden"
+      : "Cobrar";
 
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-background">
@@ -1076,61 +1165,107 @@ export default function PosPage() {
             </button>
           )}
 
-          {/* Inventario: stock actual y mermas/movimientos manuales (configurable).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {inventoryEnabled && effectiveConfig.inventory_movements && !isWaiter && (
-            <button
-              type="button"
-              onClick={() => setInventoryOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted md:inline-flex"
-              title="Inventario"
-            >
-              <Package className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Inventario</span>
-            </button>
-          )}
-
-          {/* Ajustes de la estación (solo owner/admin: el cajero no configura).
-              En móvil sale de la barra inferior; acá solo desktop/tablet. */}
-          {canConfigurePos && !isWaiter && activeStationId && (
-            <button
-              type="button"
-              onClick={() => setConfigOpen(true)}
-              className="hidden h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted md:inline-flex"
-              title="Ajustes de la estación"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">Ajustes</span>
-            </button>
-          )}
-
-          {/* PosQuickActions */}
+          {/* Acciones secundarias: a la vista en pantallas anchas (2xl); entre
+              640 y 1535 px se agrupan en "Más" para que el header no se apriete.
+              En celular salen de la barra inferior. */}
           {!isWaiter && (
-            <PosQuickActions
-              stationId={activeStationId}
-              onContinueOrder={handleEditOrder}
-              onCancelOrder={handleCancelOrder}
-              showAccounts={effectiveConfig.order_history}
-              showCollect={effectiveConfig.customer_search}
-              showSupplierPayments={effectiveConfig.purchase_order_payments}
-            />
+            <div className="hidden items-center gap-1.5 2xl:flex">
+              {inventoryEnabled && effectiveConfig.inventory_movements && (
+                <button
+                  type="button"
+                  onClick={() => setInventoryOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Inventario"
+                >
+                  <Package className="h-3.5 w-3.5" />
+                  Inventario
+                </button>
+              )}
+              {canConfigurePos && activeStationId && (
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  title="Ajustes de la estación"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Ajustes
+                </button>
+              )}
+              <PosQuickActions
+                stationId={activeStationId}
+                onContinueOrder={handleEditOrder}
+                onCancelOrder={handleCancelOrder}
+                showAccounts={effectiveConfig.order_history}
+                showCollect={effectiveConfig.customer_search}
+                showSupplierPayments={effectiveConfig.purchase_order_payments}
+              />
+            </div>
+          )}
+          {!isWaiter && (
+            <div ref={moreMenuRef} className="relative hidden sm:block 2xl:hidden">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                data-testid="pos-more-menu"
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors",
+                  moreMenuOpen
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/60 bg-muted/40 text-foreground hover:bg-muted",
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                Más
+              </button>
+              {/* Siempre montado (oculto) para que los modales que abre sigan vivos al cerrar el menú. */}
+              <div
+                role="menu"
+                aria-label="Más acciones"
+                onClick={() => setMoreMenuOpen(false)}
+                className={cn(
+                  "absolute right-0 top-full z-50 mt-1.5 flex w-64 flex-col gap-0.5 rounded-xl border border-border/60 bg-background p-1.5 shadow-lg",
+                  !moreMenuOpen && "hidden",
+                )}
+              >
+                {inventoryEnabled && effectiveConfig.inventory_movements && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setInventoryOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Package className="h-4 w-4 text-primary/80" />
+                    Inventario
+                  </button>
+                )}
+                {canConfigurePos && activeStationId && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setConfigOpen(true)}
+                    className="flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Settings2 className="h-4 w-4 text-primary/80" />
+                    Ajustes de la estación
+                  </button>
+                )}
+                <PosQuickActions
+                  stationId={activeStationId}
+                  layout="menu"
+                  onContinueOrder={handleEditOrder}
+                  onCancelOrder={handleCancelOrder}
+                  showAccounts={effectiveConfig.order_history}
+                  showCollect={effectiveConfig.customer_search}
+                  showSupplierPayments={effectiveConfig.purchase_order_payments}
+                />
+              </div>
+            </div>
           )}
 
-          {/* Mobile cart summary */}
-          <button
-            type="button"
-            onClick={() => setCartOpen(true)}
-            className="relative inline-flex h-11 min-h-11 items-center gap-1.5 rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 sm:hidden"
-            aria-label="Ver cuenta"
-          >
-            <ShoppingBag className="h-3.5 w-3.5" />
-            <span className="font-bold tabular-nums">{formatCLP(displayCartTotal)}</span>
-            {displayItemCount > 0 && (
-              <span className="absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-semibold text-white">
-                {displayItemCount}
-              </span>
-            )}
-          </button>
+          {/* En celular la cuenta se abre desde la barra "Cobrar" fija abajo. */}
 
           {/* Cash register status */}
           {!isWaiter && (
@@ -1287,7 +1422,7 @@ export default function PosPage() {
       )}
 
       {/* Área de trabajo */}
-      <div className="flex min-h-0 flex-1 pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+      <div className="flex min-h-0 flex-1">
         {/* Catálogo */}
         <section className="min-w-0 flex-1 overflow-hidden border-r border-border/60 bg-background">
         {isWaiter && !selectedTable && !isEditingOrder ? (
@@ -1298,7 +1433,7 @@ export default function PosPage() {
 
         ) : (
         <div className="flex h-full">
-          <aside className="hidden h-full w-[204px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3 sm:flex">
+          <aside className="hidden h-full w-[180px] shrink-0 flex-col border-r border-border/60 bg-muted/20 p-3 xl:flex">
             <div className="relative mb-3">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -1308,7 +1443,7 @@ export default function PosPage() {
                 onKeyDown={handleCatalogSearchKeyDown}
                 onFocus={(e) => e.currentTarget.select()}
                 placeholder="Buscar producto…"
-                className="h-9 w-full rounded-lg border-border/60 bg-background pl-8 text-xs"
+                className="h-11 w-full rounded-lg border-border/60 bg-background pl-8 text-sm"
                 aria-label="Buscar producto"
               />
             </div>
@@ -1339,14 +1474,14 @@ export default function PosPage() {
                   whileTap={{ scale: 0.97 }}
                   onClick={() => setActiveCategory(null)}
                   className={cn(
-                    "flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors",
+                    "flex min-h-11 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
                     activeCategory === null
-                      ? "bg-primary text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "bg-transparent text-foreground hover:bg-muted",
                   )}
                 >
                   <span>Todos</span>
-                  <span className="text-[10px] opacity-80">{baseFiltered.length}</span>
+                  <span className="shrink-0 text-xs opacity-80">{baseFiltered.length}</span>
                 </motion.button>
                 {categoriesLoading
                   ? [0, 1, 2, 3, 4].map((i) => (
@@ -1359,14 +1494,14 @@ export default function PosPage() {
                         whileTap={{ scale: 0.97 }}
                         onClick={() => setActiveCategory(activeCategory === cat.id ? null : cat.id)}
                         className={cn(
-                          "flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors",
+                          "flex min-h-11 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
                           activeCategory === cat.id
-                            ? "bg-primary text-white"
+                            ? "bg-primary text-primary-foreground"
                             : "bg-transparent text-foreground hover:bg-muted",
                         )}
                       >
-                        <span className="truncate">{cat.name}</span>
-                        <span className="text-[10px] opacity-80">{categoryCounts.get(cat.id) ?? 0}</span>
+                        <span className="line-clamp-2 break-words leading-tight">{cat.name}</span>
+                        <span className="shrink-0 text-xs opacity-80">{categoryCounts.get(cat.id) ?? 0}</span>
                       </motion.button>
                     ))}
                 {combos && combos.length > 0 && (
@@ -1375,14 +1510,14 @@ export default function PosPage() {
                     whileTap={{ scale: 0.97 }}
                     onClick={() => setActiveCategory(activeCategory === "combos" ? null : "combos")}
                     className={cn(
-                      "flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors",
+                      "flex min-h-11 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors",
                       activeCategory === "combos"
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-transparent text-foreground hover:bg-muted",
                     )}
                   >
                     <span className="truncate">Combos</span>
-                    <span className="text-[10px] opacity-80">{filteredCombos.length}</span>
+                    <span className="shrink-0 text-xs opacity-80">{filteredCombos.length}</span>
                   </motion.button>
                 )}
               </div>
@@ -1390,7 +1525,7 @@ export default function PosPage() {
           </aside>
 
           <div className="flex h-full min-w-0 flex-1 flex-col">
-            <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/60 bg-muted/20 p-2 sm:hidden">
+            <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 bg-muted/20 p-2 sm:px-3 xl:hidden">
               {isWaiter && selectedTable && (
                 <div className="flex items-center gap-2">
                   <button
@@ -1436,23 +1571,23 @@ export default function PosPage() {
                   </>
                 )}
 
-                <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                <div className="-mx-2 flex items-center gap-2 overflow-x-auto px-2 pb-1 [scrollbar-width:none] sm:-mx-3 sm:px-3">
                   <motion.button
                     whileHover={{ scale: 1.05 }}
                     whileTap={{ scale: 0.95 }}
                     onClick={() => setActiveCategory(null)}
                     className={cn(
-                      "shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                      "inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors",
                       activeCategory === null
-                        ? "bg-primary text-white"
-                        : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border/60 bg-background text-foreground hover:bg-muted",
                     )}
                   >
-                    Todos ({baseFiltered.length})
+                    Todos <span className="text-xs opacity-70">{baseFiltered.length}</span>
                   </motion.button>
                   {categoriesLoading
                     ? [0, 1, 2, 3, 4].map((i) => (
-                        <Skeleton key={i} className="h-6 w-16 shrink-0 rounded-md" />
+                        <Skeleton key={i} className="h-11 w-24 shrink-0 rounded-full" />
                       ))
                     : categories?.map((cat) => (
                         <motion.button
@@ -1461,13 +1596,13 @@ export default function PosPage() {
                           whileTap={{ scale: 0.95 }}
                           onClick={() => setActiveCategory(activeCategory === cat.id ? null : cat.id)}
                           className={cn(
-                            "shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                            "inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors",
                             activeCategory === cat.id
-                              ? "bg-primary text-white"
-                              : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border/60 bg-background text-foreground hover:bg-muted",
                           )}
                         >
-                          {cat.name} ({categoryCounts.get(cat.id) ?? 0})
+                          {cat.name} <span className="text-xs opacity-70">{categoryCounts.get(cat.id) ?? 0}</span>
                         </motion.button>
                       ))}
                   {combos && combos.length > 0 && (
@@ -1477,13 +1612,13 @@ export default function PosPage() {
                       whileTap={{ scale: 0.95 }}
                       onClick={() => setActiveCategory(activeCategory === "combos" ? null : "combos")}
                       className={cn(
-                        "shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                        "inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-4 text-sm font-medium transition-colors",
                         activeCategory === "combos"
-                          ? "bg-primary text-white"
-                          : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border/60 bg-background text-foreground hover:bg-muted",
                       )}
                     >
-                      Combos ({filteredCombos.length})
+                      Combos <span className="text-xs opacity-70">{filteredCombos.length}</span>
                     </motion.button>
                   )}
                 </div>
@@ -1497,7 +1632,7 @@ export default function PosPage() {
                       onKeyDown={handleCatalogSearchKeyDown}
                       onFocus={(e) => e.currentTarget.select()}
                       placeholder="Buscar producto…"
-                      className="h-9 w-full rounded-lg border-border/60 bg-background pl-8 text-base"
+                      className="h-11 w-full rounded-lg border-border/60 bg-background pl-8 text-base"
                       aria-label="Buscar producto"
                     />
                   </div>
@@ -1506,7 +1641,7 @@ export default function PosPage() {
             </div>
 
             {isWaiter && selectedTable && (
-              <div className="hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2 sm:flex">
+              <div className="hidden shrink-0 items-center gap-2 border-b border-border/60 bg-muted/20 px-3 py-2 xl:flex">
                 <button
                   type="button"
                   onClick={goToWaiterTablesView}
@@ -1526,7 +1661,7 @@ export default function PosPage() {
             )}
 
             {/* Productos */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-2 pb-6">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2 pb-6 sm:p-3">
               {!effectiveConfig.sales && (
                 <div className="mb-2 flex items-center gap-2 rounded-lg border border-amber-200/60 bg-amber-500/10 p-2.5 text-xs text-amber-700">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -1549,7 +1684,7 @@ export default function PosPage() {
                     <p className="text-sm text-muted-foreground">No hay combos que coincidan.</p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3">
                     {filteredCombos.map((combo) => (
                       <motion.div
                         key={combo.id}
@@ -1620,10 +1755,50 @@ export default function PosPage() {
                   <p className="text-sm text-muted-foreground">No hay productos que coincidan.</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-5">
+                <>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    {filtered.length} {filtered.length === 1 ? "producto" : "productos"}
+                  </p>
+                  <div
+                    role="radiogroup"
+                    aria-label="Vista del catálogo"
+                    className="inline-flex shrink-0 items-center rounded-lg border border-border/60 bg-background p-0.5"
+                  >
+                    {CATALOG_VIEWS.map(({ view, label, Icon }) => (
+                      <button
+                        key={view}
+                        type="button"
+                        role="radio"
+                        aria-checked={catalogView === view}
+                        onClick={() => chooseCatalogView(view)}
+                        title={label}
+                        className={cn(
+                          "inline-flex h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          catalogView === view
+                            ? "bg-primary/10 text-primary"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span className="hidden sm:inline">{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "grid",
+                    catalogView === "photo" && "grid-cols-[repeat(auto-fill,minmax(min(100%,136px),1fr))] gap-2 sm:gap-3",
+                    catalogView === "compact" && "grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] gap-2",
+                    catalogView === "row" && "grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-1.5",
+                  )}
+                >
                   {filtered.map((product) => (
                     <ProductCard
                       key={product.id}
+                      variant={catalogView}
+                      inCart={inCartByProduct.get(product.id) ?? 0}
                       product={product}
                       recipe={recipesByProductId.get(product.id)}
                       ingredients={ingredientsByRecipeId.get(
@@ -1639,6 +1814,7 @@ export default function PosPage() {
                     />
                   ))}
                 </div>
+                </>
               )}
             </div>
           </div>
@@ -1647,7 +1823,7 @@ export default function PosPage() {
       </section>
 
         {/* Carrito desktop */}
-        <aside className="hidden h-full w-[360px] min-w-0 shrink-0 overflow-hidden bg-background p-3 md:block 2xl:w-[400px]">
+        <aside className="hidden h-full w-[320px] min-w-0 shrink-0 overflow-hidden bg-background sm:block xl:w-[380px] 2xl:w-[400px]">
           {isWaiter && !selectedTable && !isEditingOrder ? (
             <div className="grid h-full place-items-center rounded-2xl border border-dashed border-border p-6 text-center">
               <div className="flex flex-col items-center gap-3">
@@ -1690,8 +1866,8 @@ export default function PosPage() {
         ariaLabel="Cuenta"
         hideCloseButton
         size="full"
-        containerClassName="z-50 items-end justify-end md:hidden"
-        className="h-[90dvh] max-h-[92dvh] rounded-t-3xl border-0 pb-[env(safe-area-inset-bottom)]"
+        containerClassName="z-50 items-end justify-end sm:hidden"
+        className="h-[92dvh] max-h-[92dvh] w-full max-w-full rounded-t-3xl border-0 pb-[env(safe-area-inset-bottom)]"
       >
         <div className="flex shrink-0 justify-center py-2.5">
           <div className="h-1.5 w-12 rounded-full bg-muted-foreground/30" />
@@ -1728,14 +1904,44 @@ export default function PosPage() {
       {/* Bottom bar móvil: acciones del header de web (Inventario/Ajustes) + cobros.
           La Caja queda solo arriba (estado en el header) para no repetirla. */}
       {!cartOpen && !(isWaiter && !selectedTable && !isEditingOrder) && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 flex items-center gap-1.5 border-t border-border/60 bg-background px-2 py-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg md:hidden">
+        <div className="flex shrink-0 flex-col gap-1.5 border-t border-border/60 bg-background px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-4px_12px_rgba(0,0,0,0.04)] sm:hidden">
+          {/* Cobrar: siempre a la vista y al alcance del pulgar */}
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            data-testid="pos-mobile-checkout"
+            aria-label={
+              displayItemCount > 0
+                ? `${mobileCheckoutVerb} ${formatCLP(displayCartTotal)}, ${displayItemCount} ${displayItemCount === 1 ? "ítem" : "ítems"}`
+                : "Ver cuenta"
+            }
+            className={cn(
+              "flex min-h-14 w-full items-center justify-between gap-3 rounded-xl px-4 text-left font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+              displayItemCount > 0
+                ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                : "border border-border/60 bg-muted/40 text-muted-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <ShoppingBag className="h-5 w-5 shrink-0" />
+              <span className="truncate text-base">
+                {displayItemCount > 0 ? `${mobileCheckoutVerb} ${formatCLP(displayCartTotal)}` : "Cuenta vacía"}
+              </span>
+            </span>
+            <span className="shrink-0 text-sm font-medium opacity-90">
+              {displayItemCount > 0
+                ? `${displayItemCount} ${displayItemCount === 1 ? "ítem" : "ítems"}`
+                : "Ver cuenta"}
+            </span>
+          </button>
+          <div className="flex items-center gap-1.5 empty:hidden">
           {/* Inventario: solo si está activo en la config de la estación */}
           {inventoryEnabled && effectiveConfig.inventory_movements && !isWaiter && (
             <button
               type="button"
               onClick={() => setInventoryOpen(true)}
               title="Inventario"
-              className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Package className="h-[18px] w-[18px] shrink-0" />
               <span className="truncate px-0.5">Inventario</span>
@@ -1748,7 +1954,7 @@ export default function PosPage() {
               type="button"
               onClick={() => setConfigOpen(true)}
               title="Ajustes de la estación"
-              className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Settings2 className="h-[18px] w-[18px] shrink-0" />
               <span className="truncate px-0.5">Ajustes</span>
@@ -1766,6 +1972,7 @@ export default function PosPage() {
               showSupplierPayments={effectiveConfig.purchase_order_payments}
             />
           )}
+          </div>
         </div>
       )}
 
@@ -2910,6 +3117,7 @@ export default function PosPage() {
         <PostSaleModal
           order={postSaleOrder}
           items={postSaleItems}
+          payment={postSalePayment}
           branchName={branch?.business_name}
           stationId={activeStationId}
           onClose={handleClosePostSale}

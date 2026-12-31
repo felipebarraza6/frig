@@ -1004,6 +1004,12 @@ export function ProductForm({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Alta que ya creó el producto pero falló en un paso posterior (imagen,
+  // proveedor, receta…). Reintentar debe seguir con ESE producto y saltar los
+  // pasos que ya resultaron, no crear uno nuevo (origen de duplicados).
+  const pendingCreateRef = useRef<{ id: number; done: Set<string> } | null>(null);
+  const [createdPendingId, setCreatedPendingId] = useState<number | null>(null);
+  const createdRecipeIdRef = useRef<string | null>(null);
   const [calculatingNutrition, setCalculatingNutrition] = useState(false);
 
   async function handleCalculateNutrition() {
@@ -1250,7 +1256,8 @@ export function ProductForm({
   }
 
   async function saveRecipeAndIngredients(productId: number) {
-    let recipeId = recipe.id;
+    // Si un intento anterior ya creó la receta, se actualiza esa en vez de crear otra.
+    let recipeId = recipe.id ?? createdRecipeIdRef.current ?? undefined;
     const recipePayload: RecipePayload = {
       name: recipe.name.trim() || `${form.name} - Receta`,
       resulting_product: productId,
@@ -1269,6 +1276,7 @@ export function ProductForm({
     } else {
       const created = await createRecipe(recipePayload);
       recipeId = created.id;
+      createdRecipeIdRef.current = created.id;
     }
 
     await Promise.all(removedIngredientIds.map((id) => deleteRecipeIngredient(id)));
@@ -1368,13 +1376,17 @@ export function ProductForm({
     }
 
     const productUnit = normalizeRecipeUnit(form.measurementUnit);
-    if (form.isNutritionalIngredient || isRawMaterial) {
+    // Gramos por unidad y densidad solo se piden con el módulo Nutrición: sin
+    // él la pestaña no aparece y la materia prima quedaba imposible de guardar.
+    if (nutritionEnabled && (form.isNutritionalIngredient || isRawMaterial)) {
       if (isCountUnit(productUnit) && !form.gramsPerUnit) {
-        setError("Indica gramos por unidad (tab Nutrición) cuando la unidad es «unidad».");
+        setActiveTab("nutrition");
+        setError("Indica gramos por unidad (pestaña Nutrición) cuando la unidad es «unidad».");
         return;
       }
       if (isVolumeUnit(productUnit) && !form.densityGPerMl) {
-        setError("Indica densidad g/ml (tab Nutrición) cuando la unidad es de volumen.");
+        setActiveTab("nutrition");
+        setError("Indica densidad g/ml (pestaña Nutrición) cuando la unidad es de volumen.");
         return;
       }
     }
@@ -1422,7 +1434,17 @@ export function ProductForm({
         density_g_per_ml: form.densityGPerMl ? Number(form.densityGPerMl) : null,
         grams_per_unit: form.gramsPerUnit ? Number(form.gramsPerUnit) : null,
       };
-      const savedProduct = await onSubmit(payload, effectiveProduct?.id);
+      const pendingCreate = effectiveProduct?.id ? null : pendingCreateRef.current;
+      const savedProduct = await onSubmit(payload, effectiveProduct?.id ?? pendingCreate?.id);
+      if (!effectiveProduct?.id && !pendingCreate) {
+        pendingCreateRef.current = { id: savedProduct.id, done: new Set() };
+        setCreatedPendingId(savedProduct.id);
+      }
+      const done = pendingCreateRef.current?.done ?? new Set<string>();
+      const createdMessage = (detail: string) =>
+        pendingCreateRef.current
+          ? `El producto ya quedó creado, pero ${detail}. Toca «Guardar» para reintentar sin duplicarlo.`
+          : detail.charAt(0).toUpperCase() + detail.slice(1) + ".";
 
       // La lista del formulario manda: el ref de la galería puede seguir
       // apuntando a una pestaña que ya se fue y cuyo flush no hace nada.
@@ -1435,22 +1457,43 @@ export function ProductForm({
           await galleryRef.current.flushPending(savedProduct.id);
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : "No se pudo subir la imagen";
+        const reason = err instanceof Error ? err.message : "error desconocido";
+        const message = createdMessage(`no se pudo subir la imagen (${reason})`);
         toast.error(message);
         setError(message);
         return;
       }
-      await saveSupplierRelation(savedProduct.id);
+      try {
+        if (!done.has("supplier")) {
+          await saveSupplierRelation(savedProduct.id);
+          done.add("supplier");
+        }
 
-      if (isCompound) {
-        await saveRecipeAndIngredients(savedProduct.id);
-        queryClient.invalidateQueries({ queryKey: ["recipes"] });
+        if (isCompound && !done.has("recipe")) {
+          await saveRecipeAndIngredients(savedProduct.id);
+          done.add("recipe");
+          queryClient.invalidateQueries({ queryKey: ["recipes"] });
+        }
+
+        if (!done.has("modifiers")) {
+          await saveModifierGroups(savedProduct.id);
+          done.add("modifiers");
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : "error desconocido";
+        setError(createdMessage(`falló un paso posterior (${reason})`));
+        return;
       }
 
-      await saveModifierGroups(savedProduct.id);
-
-      if (!isCompound && tracksWarehouseStock && warehouseAssignments.length > 0) {
-        await saveWarehouseAssignments(savedProduct.id);
+      if (!isCompound && tracksWarehouseStock && warehouseAssignments.length > 0 && !done.has("warehouses")) {
+        try {
+          await saveWarehouseAssignments(savedProduct.id);
+          done.add("warehouses");
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : "error desconocido";
+          setError(createdMessage(`no se pudo asignar a bodegas (${reason})`));
+          return;
+        }
         queryClient.invalidateQueries({ queryKey: ["warehouses"] });
         queryClient.invalidateQueries({ queryKey: ["warehouse-products", "product", effectiveProduct?.id] });
         // Actualiza el stock del listado de productos (suma por bodega).
@@ -2585,7 +2628,7 @@ export function ProductForm({
                 </Button>
               )}
               <Button type="submit" size="sm" isLoading={loading}>
-                {effectiveProduct ? "Guardar" : "Crear"}
+                {effectiveProduct || createdPendingId ? "Guardar" : "Crear"}
               </Button>
             </div>
           </div>
